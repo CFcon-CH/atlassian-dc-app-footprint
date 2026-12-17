@@ -8,14 +8,12 @@ cli=$3
 output=$4
 : "${GROOVY_CP:?Set GROOVY_CP to the Groovy distribution classpath}"
 
-reports=()
 for product in jira confluence; do
     source="$product/${product}DCappFootprint.groovy"
-    harness="$product/tests/${product}DCappFootprint.tests.groovy"
     dir="$work/$product"
     mkdir -p "$dir/classes"
     cut="$dir/${source##*/}"
-    python3 tools/groovy-coverage.py cut "$product" "$source" "$harness" "$cut"
+    python3 tools/groovy-coverage.py cut "$product" > "$cut"
     java -Xmx2g -Dfile.encoding=UTF-8 -cp "$GROOVY_CP" \
         org.codehaus.groovy.tools.FileSystemCompiler -d "$dir/classes" "$cut"
     # The script body and its closures are the appended test harness, not endpoint
@@ -33,6 +31,10 @@ for product in jira confluence; do
     fi
     java -jar "$cli" report "$dir/offline.exec" --classfiles "$dir/classes" \
         --sourcefiles "$dir" --xml "$dir/jacoco.xml"
-    reports+=("$source" "$cut" "$dir/jacoco.xml")
+    python3 tools/groovy-coverage.py report "$product" < "$dir/jacoco.xml" > "$dir/sonar.xml"
 done
-python3 tools/groovy-coverage.py report "$output" "${reports[@]}"
+{
+    printf '<coverage version="1">\n'
+    cat "$work/jira/sonar.xml" "$work/confluence/sonar.xml"
+    printf '</coverage>\n'
+} > "$output"
