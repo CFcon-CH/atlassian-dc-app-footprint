@@ -10,6 +10,7 @@ __pycache__/
 .pytest_cache/
 .coverage
 /coverage.xml
+/groovy-coverage.xml
 
 # Generated reports produced by the endpoints
 *.report.html
