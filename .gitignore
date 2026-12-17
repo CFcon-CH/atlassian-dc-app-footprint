@@ -5,6 +5,12 @@ out/
 *.jar
 *.class
 
+# Python test artifacts
+__pycache__/
+.pytest_cache/
+.coverage
+/coverage.xml
+
 # Generated reports produced by the endpoints
 *.report.html
 *.report.json

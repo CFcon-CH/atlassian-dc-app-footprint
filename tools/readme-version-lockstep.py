@@ -10,9 +10,11 @@ Usage:
 Exit codes:
     0  table is in step, or was updated
     1  a table row could not be found, so nothing was verified
+    2  invalid arguments or path outside the checkout's README.md
 """
 
-import io
+from os.path import abspath
+from pathlib import Path
 import re
 import sys
 
@@ -45,14 +47,20 @@ def main():
         sys.stderr.write(__doc__)
         sys.exit(2)
 
-    path, jira_version, confluence_version = sys.argv[1], sys.argv[2], sys.argv[3]
+    requested, jira_version, confluence_version = sys.argv[1:]
+    # Keep the path argument for existing callers, but never use it for file I/O.
+    readme = Path(__file__).resolve().parents[1] / "README.md"
+    if Path(abspath(requested)) != readme or readme.is_symlink():
+        sys.stderr.write("  ERROR: expected the checkout's README.md (not a symlink)\n")
+        sys.exit(2)
 
-    original = io.open(path, encoding="utf-8").read()
+    original = readme.read_text(encoding="utf-8")
     text = bump(original, "jiraDCappFootprint.groovy", jira_version)
     text = bump(text, "confluenceDCappFootprint.groovy", confluence_version)
 
     if text != original:
-        io.open(path, "w", encoding="utf-8", newline="\n").write(text)
+        with readme.open("w", encoding="utf-8", newline="\n") as stream:
+            stream.write(text)
         print("  README.md version table updated")
     else:
         print("  README.md already in step")

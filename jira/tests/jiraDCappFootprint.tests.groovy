@@ -839,24 +839,17 @@ if (!endpointSource.isFile()) {
 }
 ok("Jira impact contract can read the endpoint source", endpointSource.isFile())
 String endpointText = endpointSource.isFile() ? endpointSource.getText("UTF-8") : ""
-ok("Jira reads the instance issue denominator once",
-    endpointText.contains("issueManager.getIssueCount()"))
-ok("Jira integrates the instance-aware product analyzer",
-    endpointText.contains("ImpactAnalyzer.assessJira("))
-ok("Jira HTML renders the impact counter legend",
-    endpointText.contains('<span class="badge badge-critical">CRITICAL ${criticalApps}</span>'))
-ok("Jira HTML app cards carry a filterable impact level",
-    endpointText.contains('data-impact="${esc(impact.level)}"'))
-ok("Jira HTML app cards render impact reasons",
-    endpointText.contains('<ul class="impact-reasons">'))
-ok("Jira CSV exports impact evidence",
-    endpointText.contains("impact,impactMaxPercent,impactPartial,impactReasons,impactDimensions"))
-ok("Jira decommission candidates use the shared guarded predicate",
-    endpointText.contains("ImpactPolicy.isDecommissionCandidate(app.systemProvided, impact)"))
-ok("Jira system metadata failures remain unknown",
-    endpointText.contains("app.systemProvided = null"))
-ok("Jira candidate copy describes the selected report population",
-    endpointText.contains("Included in this report, not system-provided"))
+[
+    "Jira reads the instance issue denominator once": "issueManager.getIssueCount()",
+    "Jira integrates the instance-aware product analyzer": "ImpactAnalyzer.assessJira(",
+    "Jira HTML renders the impact counter legend": '<span class="badge badge-critical">CRITICAL ${criticalApps}</span>',
+    "Jira HTML app cards carry a filterable impact level": 'data-impact="${esc(impact.level)}"',
+    "Jira HTML app cards render impact reasons": '<ul class="impact-reasons">',
+    "Jira CSV exports impact evidence": "impact,impactMaxPercent,impactPartial,impactReasons,impactDimensions",
+    "Jira decommission candidates use the shared guarded predicate": "ImpactPolicy.isDecommissionCandidate(app.systemProvided, impact)",
+    "Jira system metadata failures remain unknown": "app.systemProvided = null",
+    "Jira candidate copy describes the selected report population": "Included in this report, not system-provided",
+].each { String name, String fragment -> ok(name, endpointText.contains(fragment)) }
 ok("Jira candidate copy no longer claims every candidate is enabled",
     !endpointText.contains("Enabled, not system-provided"))
 ok("Jira includeArchived defaults to false",
