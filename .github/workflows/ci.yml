@@ -31,16 +31,20 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/groovy
-          key: groovy-${{ env.GROOVY_VERSION }}
+          key: groovy-sha256-${{ env.GROOVY_VERSION }}
 
       - name: Download Groovy
         if: steps.groovy-cache.outputs.cache-hit != 'true'
         run: |
           set -euo pipefail
           mkdir -p ~/groovy
-          curl -fsSL -o /tmp/groovy.zip \
-            "https://archive.apache.org/dist/groovy/${GROOVY_VERSION}/distribution/apache-groovy-binary-${GROOVY_VERSION}.zip"
-          unzip -q /tmp/groovy.zip -d ~/groovy
+          archive=$(mktemp)
+          trap 'rm -f -- "$archive"' EXIT
+          curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --max-time 120 -o "$archive" \
+            "https://repo.maven.apache.org/maven2/org/codehaus/groovy/groovy-binary/${GROOVY_VERSION}/groovy-binary-${GROOVY_VERSION}.zip"
+          # Update the pinned Apache SHA-256 alongside GROOVY_VERSION.
+          printf '2f94f0a82170763f16c155a1edd798a09d6d64c5ccc359a0b5e00481a92320bf  %s\n' "$archive" | sha256sum --check --strict
+          unzip -q "$archive" -d ~/groovy
 
       # The whole lib directory cannot go on the classpath. Groovy registers an
       # extension module from every jar it finds, and groovy-jaxb needs
@@ -80,53 +84,23 @@ jobs:
             echo "::warning title=Nothing parsed::No endpoint file was present to check."
           fi
 
-      # The suite is compiled together with the helper classes cut from the endpoint
-      # itself, so it always tests the shipped source rather than a copy that can drift.
-      - name: Offline test suite (Jira)
+      - name: Jira and Confluence offline tests with coverage
         run: |
           set -euo pipefail
-          F=jira/jiraDCappFootprint.groovy
-          T=jira/tests/jiraDCappFootprint.tests.groovy
-          if [ ! -f "$F" ] || [ ! -f "$T" ]; then
-            echo "::notice title=Not present::Jira endpoint or test suite missing, suite skipped."
-            exit 0
-          fi
-          START=$(grep -n '^class Fp {' "$F" | cut -d: -f1)
-          END=$(( $(grep -n '^ \* REST Endpoint$' "$F" | cut -d: -f1) - 2 ))
-          if [ -z "$START" ] || [ "$END" -le "$START" ]; then
-            echo "::error title=Cut markers moved::Could not locate the helper class block in $F."
-            exit 1
-          fi
-          sed -n "${START},${END}p" "$F" > /tmp/classes.groovy
-          cat /tmp/classes.groovy "$T" > /tmp/testsuite.groovy
-          java -Xmx2g -Dfile.encoding=UTF-8 -cp "$GROOVY_CP" groovy.ui.GroovyMain /tmp/testsuite.groovy
-
-      # Same idea as the Jira suite, but the Confluence helper classes sit in two blocks
-      # with Analyzer between them. Analyzer touches Confluence types, so it is cut out.
-      - name: Offline test suite (Confluence)
-        run: |
-          set -euo pipefail
-          F=confluence/confluenceDCappFootprint.groovy
-          T=confluence/tests/confluenceDCappFootprint.tests.groovy
-          if [ ! -f "$F" ] || [ ! -f "$T" ]; then
-            echo "::notice title=Not present::Confluence endpoint or test suite missing, suite skipped."
-            exit 0
-          fi
-          A_START=$(grep -n '^class Cfp {' "$F" | cut -d: -f1)
-          A_END=$(( $(grep -n '^class Analyzer {' "$F" | cut -d: -f1) - 1 ))
-          B_START=$(grep -n '^class DecisionRead {' "$F" | cut -d: -f1)
-          B_END=$(( $(grep -n '^appFootprint(' "$F" | head -1 | cut -d: -f1) - 1 ))
-          if [ -z "$A_START" ] || [ "$A_END" -le "$A_START" ] || [ -z "$B_START" ] || [ "$B_END" -le "$B_START" ]; then
-            echo "::error title=Cut markers moved::Could not locate the helper class blocks in $F."
-            exit 1
-          fi
-          { echo 'import java.util.regex.Matcher'
-            echo 'import java.util.regex.Pattern'
-            sed -n "${A_START},${A_END}p" "$F"
-            sed -n "${B_START},${B_END}p" "$F"
-            cat "$T"
-          } > /tmp/conf_testsuite.groovy
-          java -Xmx2g -Dfile.encoding=UTF-8 -cp "$GROOVY_CP" groovy.ui.GroovyMain /tmp/conf_testsuite.groovy
+          dir=$(mktemp -d)
+          trap 'rm -rf -- "$dir"' EXIT
+          curl -fsS --proto '=https' --retry 3 --max-time 60 -o "$dir/agent.jar" \
+            https://repo.maven.apache.org/maven2/org/jacoco/org.jacoco.agent/0.8.13/org.jacoco.agent-0.8.13-runtime.jar
+          curl -fsS --proto '=https' --retry 3 --max-time 60 -o "$dir/cli.jar" \
+            https://repo.maven.apache.org/maven2/org/jacoco/org.jacoco.cli/0.8.13/org.jacoco.cli-0.8.13-nodeps.jar
+          printf '47e700ccb0fdb9e27c5241353f8161938f4e53c3561dd35e063c5fe88dc3349b  %s\n' "$dir/agent.jar" | sha256sum --check --strict
+          printf '8f748683833d4dc4d72cea5d6b43f49344687b831e0582c97bcb9b984e3de0a3  %s\n' "$dir/cli.jar" | sha256sum --check --strict
+          bash tools/run-groovy-coverage.sh "$dir/cuts" "$dir/agent.jar" "$dir/cli.jar" groovy-coverage.xml
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: groovy-coverage
+          path: groovy-coverage.xml
+          if-no-files-found: error
 
   hygiene:
     name: Publication hygiene
@@ -258,3 +232,32 @@ jobs:
                 % (len(names), raw))
           sys.exit(1 if raw else 0)
           PY
+
+  sonar:
+    name: SonarQube Cloud analysis
+    needs: [verify, hygiene]
+    # Do not expose SONAR_TOKEN to fork PRs. Use no pull_request_target workflow.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: "3.13"
+      - name: Run Python tests and generate coverage
+        run: |
+          python -m pip install pytest==9.2.0 pytest-cov==7.1.0 coverage==7.18.0
+          python -m pytest tests --cov=tools --cov-branch --cov-report=term-missing --cov-report=xml:coverage.xml --cov-fail-under=100
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: groovy-coverage
+          path: .
+      - name: Run SonarQube Cloud scan and wait for the quality gate
+        uses: SonarSource/sonarqube-scan-action@a31c9398be7ace6bbfaf30c0bd5d415f843d45e9 # v7.0.0
+        with:
+          args: -Dsonar.qualitygate.wait=true
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
