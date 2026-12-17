@@ -68,6 +68,22 @@ Keep comments and identifiers in English.
    README in the same pull request. A stale explanation of a number is worse than no
    explanation.
 
+### Offline Groovy coverage
+
+With the CI Groovy classpath in `GROOVY_CP`, JDK 17, and the JaCoCo 0.8.13 runtime
+agent and CLI, run from the repository root:
+
+```bash
+bash tools/run-groovy-coverage.sh "$(mktemp -d)" /path/to/agent.jar /path/to/cli.jar groovy-coverage.xml
+```
+
+The offline cut retains the original endpoint basenames and line numbers. It blanks
+platform-dependent sections and appends the existing test harness past the end of
+production source. The generic Sonar report retains both covered and missed lines
+and branches from the compiled helper sections only. It does not measure the
+Atlassian-dependent parts of the endpoints or the registry probe; those still need
+platform tests. No production source is excluded from Sonar analysis.
+
 ## Reporting a wrong number
 
 That is the most valuable issue you can open. Please include the product and ScriptRunner
