@@ -102,9 +102,9 @@ line or column, so a fixed error cannot hide a new one.
 
 The live endpoint blocks, the Confluence `Analyzer`, `Db` and `MacroCatalog` classes
 and the registry probe need the Jira, Confluence and ScriptRunner APIs, which CI does
-not have, so they cannot be type-checked there. On a pull request, the scope check
-fails on every changed Groovy line outside the compiled units (blank lines aside), so
-such a change is never silently green.
+not have, so they cannot be type-checked there. On a pull request, CI warns about
+every changed Groovy line outside the compiled units (blank lines aside), so such a
+change is never silently green. The local command below exits with 1 in that case.
 
 With the CI toolchain (Groovy 3.0.21 without the `*jaxb*` jars in `GROOVY_CP`,
 JDK 17), run from the repository root:
