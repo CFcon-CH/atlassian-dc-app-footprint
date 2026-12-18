@@ -16,16 +16,19 @@ column removed, so an edit above an old error does not turn it into a new one.
 Errors are compared as multisets of keys, never as counts: one fixed error and
 one new error with a different message must not cancel out.
 
-  extract PRODUCT LOG... [--failed]  print the keys; LOG number i (from 0) is
-                                     the compilation shifted by i blank lines
-  check BASELINE CURRENT             fail on keys not covered by the baseline
-  shrink BASELINE CURRENT            drop fixed keys; the baseline never grows
+Every command reads standard input and takes no file argument:
+  extract PRODUCT SHIFT [--failed]  compiler log of a cut shifted by SHIFT lines
+                                    in, positioned errors out
+  keys PRODUCT                      positioned errors of all passes in, keys out
+  check                             current keys in; fails on keys the baseline
+                                    tools/groovy-stc-baseline.txt does not cover
+  shrink                            current keys in; drops fixed keys from the
+                                    baseline, which never grows
 """
 
 from argparse import ArgumentParser
 from collections import Counter
 from pathlib import Path
-import re
 import sys
 
 PRODUCT_FILES = {
@@ -33,57 +36,82 @@ PRODUCT_FILES = {
     "confluence": (Path("confluence/confluenceDCappFootprint.groovy"),
                    Path("confluence/tests/confluenceDCappFootprint.tests.groovy")),
 }
-HEADER = re.compile(r"^\S.*?: (\d+): (.+)\n @ line \d+, column (\d+)\.$", re.MULTILINE)
-TRAILER = re.compile(r"^(\d+) errors?$", re.MULTILINE)
-SETTING = re.compile(r"^# (groovy|java)=(\S+)$")
+BASELINE = Path("tools/groovy-stc-baseline.txt")
+SETTINGS = ("groovy", "java")
 
 
 class RatchetError(Exception):
     pass
 
 
-def read_log(product, shift, log, failed):
-    """Return the set of (line, column, message) of one log, in unshifted lines."""
-    errors = {(int(line) - shift, int(column), " ".join(message.split()))
-              for line, message, column in HEADER.findall(log)}
-    reported = [int(count) for count in TRAILER.findall(log)]
+def position(line):
+    """Return (line, column) of a ' @ line L, column C.' line, or None."""
+    words = line.split()
+    if line.startswith(" @ line ") and len(words) == 5 and words[3] == "column":
+        number, column = words[2].rstrip(","), words[4].rstrip(".")
+        if number.isdigit() and column.isdigit():
+            return int(number), int(column)
+    return None
+
+
+def reported_count(line):
+    """Return N of the trailing 'N error' or 'N errors' line, or None."""
+    words = line.split()
+    if len(words) == 2 and words[0].isdigit() and words[1] in ("error", "errors"):
+        return int(words[0])
+    return None
+
+
+def extract(product, shift, log, failed):
+    """Return the (line, column, message) errors of one log, in unshifted lines."""
+    lines = log.splitlines()
+    errors, reported = set(), []
+    for index, line in enumerate(lines):
+        at, count = position(line), reported_count(line)
+        if at and index:
+            # The header before it reads '<path>: <line>: <message>'.
+            marker = f": {at[0]}: "
+            header = lines[index - 1]
+            if marker in header:
+                message = " ".join(header.split(marker, 1)[1].split())
+                errors.add((at[0] - shift, at[1], message))
+        elif count is not None:
+            reported.append(count)
     if failed and not reported:
         raise RatchetError(f"{product}: the compiler failed without an error report")
     if reported and reported != [len(errors)]:
         raise RatchetError(f"{product}: the compiler reported {reported[0]} errors, {len(errors)} were read")
     if not failed and errors:
         raise RatchetError(f"{product}: errors were read from a compilation that succeeded")
-    return errors
+    return sorted(errors)
 
 
-def extract(product, logs, failed):
-    """Return the sorted keys of the merged FileSystemCompiler logs of the product's cut."""
+def keys(product, records):
+    """Merge positioned errors of all passes and return the sorted keys."""
     endpoint, harness = PRODUCT_FILES[product]
     # The cut has one line per endpoint line, so a higher line is in the harness.
     endpoint_lines = len(endpoint.read_text(encoding="utf-8").splitlines())
-    errors = set()
-    for shift, log in enumerate(logs):
-        errors |= read_log(product, shift, log, failed)
-    return sorted(f"{(endpoint if line <= endpoint_lines else harness).as_posix()}\t{message}"
+    errors = {tuple(record.split("\t", 2)) for record in records.splitlines() if record}
+    return sorted(f"{(endpoint if int(line) <= endpoint_lines else harness).as_posix()}\t{message}"
                   for line, _, message in errors)
 
 
-def read_keys(path):
-    """Return the settings and the key multiset of a baseline or current file."""
-    settings, keys = {}, Counter()
-    for line in path.read_text(encoding="utf-8").splitlines():
-        setting = SETTING.match(line)
-        if setting:
-            settings[setting.group(1)] = setting.group(2)
+def parse_keys(text):
+    """Return the settings and the key multiset of a baseline or a current key list."""
+    settings, found = {}, Counter()
+    for line in text.splitlines():
+        name, _, value = line[2:].partition("=")
+        if line.startswith("# ") and name in SETTINGS and value:
+            settings[name] = value
         elif line and not line.startswith("#"):
-            keys[line] += 1
-    return settings, keys
+            found[line] += 1
+    return settings, found
 
 
-def check(baseline_path, current_path, out):
-    baseline_settings, baseline = read_keys(baseline_path)
-    current_settings, current = read_keys(current_path)
-    for name in ("groovy", "java"):
+def check(current_text, out):
+    baseline_settings, baseline = parse_keys(BASELINE.read_text(encoding="utf-8"))
+    current_settings, current = parse_keys(current_text)
+    for name in SETTINGS:
         if baseline_settings.get(name) != current_settings.get(name):
             raise RatchetError(f"{name} {current_settings.get(name)} does not match the baseline's "
                                f"{baseline_settings.get(name)}; the baseline is only valid for its toolchain")
@@ -100,14 +128,14 @@ def check(baseline_path, current_path, out):
     return 1 if new else 0
 
 
-def shrink(baseline_path, current_path):
+def shrink(current_text):
     """Rewrite the baseline as its intersection with the current keys."""
-    text = baseline_path.read_text(encoding="utf-8").splitlines()
-    _, baseline = read_keys(baseline_path)
-    _, current = read_keys(current_path)
+    text = BASELINE.read_text(encoding="utf-8")
+    _, baseline = parse_keys(text)
+    _, current = parse_keys(current_text)
     kept = baseline & current
-    lines = [line for line in text if line.startswith("#")] + sorted(kept.elements())
-    baseline_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    lines = [line for line in text.splitlines() if line.startswith("#")] + sorted(kept.elements())
+    BASELINE.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return sum(baseline.values()) - sum(kept.values())
 
 
@@ -116,22 +144,24 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     extract_parser = commands.add_parser("extract")
     extract_parser.add_argument("product", choices=PRODUCT_FILES)
-    extract_parser.add_argument("logs", type=Path, nargs="+")
+    extract_parser.add_argument("shift", type=int, choices=(0, 1))
     extract_parser.add_argument("--failed", action="store_true",
                                 help="the compiler exited with a non-zero status")
-    for name in ("check", "shrink"):
-        sub = commands.add_parser(name)
-        sub.add_argument("baseline", type=Path)
-        sub.add_argument("current", type=Path)
+    commands.add_parser("keys").add_argument("product", choices=PRODUCT_FILES)
+    commands.add_parser("check")
+    commands.add_parser("shrink")
     args = parser.parse_args()
     try:
+        stdin = sys.stdin.read()
         if args.command == "extract":
-            logs = [log.read_text(encoding="utf-8") for log in args.logs]
-            sys.stdout.write("".join(key + "\n" for key in extract(args.product, logs, args.failed)))
-            return 0
-        if args.command == "check":
-            return check(args.baseline, args.current, sys.stdout)
-        print(f"dropped {shrink(args.baseline, args.current)} fixed error(s) from {args.baseline}")
+            errors = extract(args.product, args.shift, stdin, args.failed)
+            sys.stdout.write("".join(f"{line}\t{column}\t{message}\n" for line, column, message in errors))
+        elif args.command == "keys":
+            sys.stdout.write("".join(key + "\n" for key in keys(args.product, stdin)))
+        elif args.command == "check":
+            return check(stdin, sys.stdout)
+        else:
+            print(f"dropped {shrink(stdin)} fixed error(s) from {BASELINE.as_posix()}")
         return 0
     except (RatchetError, OSError, UnicodeDecodeError) as error:
         parser.error(str(error))
