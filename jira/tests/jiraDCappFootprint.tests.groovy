@@ -198,6 +198,10 @@ check("tokenSafe empty", Fp.tokenSafe(""), false)
 ok("null custom-field value is absent", !Fp.hasValue(null))
 ok("empty custom-field string is absent", !Fp.hasValue(""))
 ok("empty custom-field collection is absent", !Fp.hasValue(Collections.emptyList()))
+ok("a custom-field map needs an entry", !Fp.hasValue(Collections.emptyMap()))
+ok("a custom-field map with an entry is present", Fp.hasValue([selected: false]))
+ok("an empty primitive array is absent", !Fp.hasValue(new int[0]))
+ok("a primitive array containing zero is present", Fp.hasValue(new int[1]))
 ok("numeric zero remains a custom-field value", Fp.hasValue(Integer.valueOf(0)))
 ok("boolean false remains a custom-field value", Fp.hasValue(Boolean.FALSE))
 ok("non-empty custom-field value is present", Fp.hasValue("value"))
@@ -209,6 +213,29 @@ check("partial machine output does not publish a lower bound as complete",
     Fp.measuredValue("partial", Long.valueOf(3L)), null)
 check("failed machine output does not invent zero",
     Fp.measuredValue(Fp.ERROR, Long.valueOf(0L)), null)
+check("CSV keeps a measured zero", Fp.csvMeasurement(Fp.MEASURED, 0L), "0")
+check("CSV omits an absent measurement", Fp.csvMeasurement(Fp.MEASURED, null), "")
+check("CSV does not present a partial result as a measured count", Fp.csvMeasurement(Fp.PARTIAL, 3L), "")
+
+/* A budget note belongs in the report but must not be counted as a read error. */
+List<String> measurementNotes = new ArrayList<String>()
+List<String> measurementObservations = new ArrayList<String>()
+Fp.observe(null, measurementObservations, "No report sink")
+Fp.observe(measurementNotes, measurementObservations, null)
+check("missing sink or note does not record an observation", measurementObservations, Collections.emptyList())
+check("missing note does not add a report entry", measurementNotes, Collections.emptyList())
+Fp.note(measurementNotes, "Field inventory", new IllegalStateException("read interrupted"))
+Fp.observe(measurementNotes, measurementObservations, "Issue count budget exhausted")
+check("report notes contain the failure and the budget observation",
+    measurementNotes, ["Field inventory -> IllegalStateException: read interrupted", "Issue count budget exhausted"])
+check("only the failure counts as a read error", Fp.readErrorsOf(measurementNotes, measurementObservations),
+    ["Field inventory -> IllegalStateException: read interrupted"])
+check("absent diagnostics contain no read errors", Fp.readErrorsOf(null, measurementObservations),
+    Collections.emptyList())
+List<String> unclassifiedNotes = new ArrayList<String>()
+Fp.observe(unclassifiedNotes, null, "Unclassified note")
+check("without an observation list, preserve the note and classify it conservatively",
+    Fp.readErrorsOf(unclassifiedNotes, null), ["Unclassified note"])
 
 AppFootprint failedAssociationOutput = new AppFootprint()
 failedAssociationOutput.customFields.add(new CustomFieldFootprint(
