@@ -19,6 +19,10 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          # On a pull request HEAD is the merge commit and HEAD^1 the base it was
+          # merged onto; the type check scope and baseline steps compare the two.
+          fetch-depth: 2
 
       - name: Set up JDK
         uses: actions/setup-java@v4
@@ -83,6 +87,64 @@ jobs:
           if [ "$found" -eq 0 ]; then
             echo "::warning title=Nothing parsed::No endpoint file was present to check."
           fi
+
+      # The parse check above never resolves a type. This step compiles the offline
+      # cuts, endpoint plus test harness, and the Groovy tools under a global
+      # @TypeChecked whose checker reports every error position, after a probe has
+      # shown that it does. It fails on any static type check error that
+      # tools/groovy-stc-baseline.txt does not list. The baseline holds the errors of
+      # commit 3e7abde on exactly this toolchain: Groovy GROOVY_VERSION with the
+      # classpath above and JDK 17. See CONTRIBUTING.md.
+      - name: Groovy static type check against the baseline
+        run: |
+          set -euo pipefail
+          dir=$(mktemp -d)
+          trap 'rm -rf -- "$dir"' EXIT
+          bash tools/run-groovy-stc.sh "$dir" groovy-stc-current.txt | tee groovy-stc-check.txt
+
+      # Code outside the compiled units needs the Jira, Confluence and ScriptRunner
+      # APIs and cannot be type-checked here. A pull request that changes a Groovy
+      # line there gets a warning for each changed range, so it is never silently
+      # green. Only that finding (exit 1 with the summary line) is a warning; a check
+      # that did not run to its end still fails.
+      - name: Warn about Groovy changes outside the type check scope
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          git diff -U0 --no-color --no-ext-diff HEAD^1 HEAD -- '*.groovy' > "$RUNNER_TEMP/groovy.diff"
+          status=0
+          python3 tools/groovy-stc-ratchet.py scope < "$RUNNER_TEMP/groovy.diff" > groovy-stc-scope.txt || status=$?
+          sed 's/^::error /::warning /' groovy-stc-scope.txt
+          if [[ $status -ne 0 ]] && ! { [[ $status -eq 1 ]] && grep -q '^Groovy scope: ' groovy-stc-scope.txt; }; then
+            exit "$status"
+          fi
+
+      # A pull request may remove lines from the baseline, never add them. The base's
+      # baseline is the reference, compared with the same multiset check: it takes
+      # the base version's place, and this branch's version is checked against it as
+      # if it were the current result.
+      - name: The type check baseline only shrinks
+        if: github.event_name == 'pull_request'
+        run: |
+          set -euo pipefail
+          if git cat-file -e HEAD^1:tools/groovy-stc-baseline.txt 2>/dev/null; then
+            cp tools/groovy-stc-baseline.txt "$RUNNER_TEMP/branch-stc-baseline.txt"
+            trap 'git checkout -- tools/groovy-stc-baseline.txt' EXIT
+            git show HEAD^1:tools/groovy-stc-baseline.txt > tools/groovy-stc-baseline.txt
+            python3 tools/groovy-stc-ratchet.py check < "$RUNNER_TEMP/branch-stc-baseline.txt"
+          else
+            echo "::notice title=No base baseline::$GITHUB_BASE_REF has no type check baseline yet."
+          fi
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: groovy-stc
+          path: |
+            groovy-stc-current.txt
+            groovy-stc-check.txt
+            groovy-stc-scope.txt
+          if-no-files-found: warn
 
       - name: Jira and Confluence offline tests with coverage
         run: |
