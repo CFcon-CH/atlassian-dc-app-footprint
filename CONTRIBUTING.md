@@ -84,6 +84,25 @@ and branches from the compiled helper sections only. It does not measure the
 Atlassian-dependent parts of the endpoints or the registry probe; those still need
 platform tests. No production source is excluded from Sonar analysis.
 
+### Groovy static type check
+
+CI compiles the same offline cuts, endpoint plus test harness, with `@TypeChecked`
+applied to every class and script (`tools/typechecked-config.groovy`). Nothing is
+skipped. The existing code still has static type check errors, mostly dynamic access
+on `Object`, maps and test doubles. They are listed in `tools/groovy-stc-baseline.txt`,
+frozen at commit 3e7abde. The gate fails on every error that is not in that list. It
+compares errors as a multiset keyed by original file and compiler message, without
+line or column, so a fixed error cannot hide a new one. With the CI toolchain (Groovy
+3.0.21 without the `*jaxb*` jars in `GROOVY_CP`, JDK 17), run from the repository root:
+
+```bash
+bash tools/run-groovy-stc.sh "$(mktemp -d)" tools/groovy-stc-baseline.txt stc-current.txt
+```
+
+The baseline is valid only for the toolchain recorded in it, and it may only shrink.
+Never add a line to it. When the gate reports a fixed error, remove it with
+`python3 tools/groovy-stc-ratchet.py shrink tools/groovy-stc-baseline.txt stc-current.txt`.
+
 ## Reporting a wrong number
 
 That is the most valuable issue you can open. Please include the product and ScriptRunner

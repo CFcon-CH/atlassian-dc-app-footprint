@@ -43,3 +43,8 @@ desktop.ini
 
 # Isolated implementation workspaces.
 .worktrees/
+
+# Groovy static type check gate output
+/groovy-stc-current.txt
+/groovy-stc-check.txt
+/stc-current.txt
