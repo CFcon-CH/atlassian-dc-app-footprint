@@ -92,16 +92,19 @@ skipped. The existing code still has static type check errors, mostly dynamic ac
 on `Object`, maps and test doubles. They are listed in `tools/groovy-stc-baseline.txt`,
 frozen at commit 3e7abde. The gate fails on every error that is not in that list. It
 compares errors as a multiset keyed by original file and compiler message, without
-line or column, so a fixed error cannot hide a new one. With the CI toolchain (Groovy
-3.0.21 without the `*jaxb*` jars in `GROOVY_CP`, JDK 17), run from the repository root:
+line or column, so a fixed error cannot hide a new one. Groovy 3 silently drops an
+error whose position collides with an earlier one, so each unit is compiled twice,
+the second time one line lower, and the errors are merged by position. With the CI
+toolchain (Groovy 3.0.21 without the `*jaxb*` jars in `GROOVY_CP`, JDK 17), run from
+the repository root:
 
 ```bash
-bash tools/run-groovy-stc.sh "$(mktemp -d)" tools/groovy-stc-baseline.txt stc-current.txt
+bash tools/run-groovy-stc.sh "$(mktemp -d)" stc-current.txt
 ```
 
-The baseline is valid only for the toolchain recorded in it, and it may only shrink.
-Never add a line to it. When the gate reports a fixed error, remove it with
-`python3 tools/groovy-stc-ratchet.py shrink tools/groovy-stc-baseline.txt stc-current.txt`.
+The baseline is valid only for the toolchain recorded in it, and it may only shrink;
+CI checks that on every pull request. Never add a line to it. When the gate reports a
+fixed error, remove it with `python3 tools/groovy-stc-ratchet.py shrink < stc-current.txt`.
 
 ## Reporting a wrong number
 
