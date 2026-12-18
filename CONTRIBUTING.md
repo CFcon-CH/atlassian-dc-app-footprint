@@ -86,20 +86,32 @@ platform tests. No production source is excluded from Sonar analysis.
 
 ### Groovy static type check
 
-CI compiles the same offline cuts, endpoint plus test harness, with `@TypeChecked`
-applied to every class and script (`tools/typechecked-config.groovy`). Nothing is
-skipped. The existing code still has static type check errors, mostly dynamic access
-on `Object`, maps and test doubles. They are listed in `tools/groovy-stc-baseline.txt`,
+CI compiles the same offline cuts, endpoint plus test harness, and the Groovy tools
+under `tools/` with `@TypeChecked` applied to every class and script
+(`tools/typechecked-config.groovy`). Nothing is skipped. Stock Groovy 3 silently drops
+a type check error whose position key collides with an earlier one (the key is
+`(long) line << 16 + column`, a shift taken mod 64), so the configuration uses the
+stock checker with the exact line and column as the key. A probe with four errors at
+colliding positions runs first; the gate fails unless all four are reported.
+
+The existing code still has static type check errors, mostly dynamic access on
+`Object`, maps and test doubles. They are listed in `tools/groovy-stc-baseline.txt`,
 frozen at commit 3e7abde. The gate fails on every error that is not in that list. It
 compares errors as a multiset keyed by original file and compiler message, without
-line or column, so a fixed error cannot hide a new one. Groovy 3 silently drops an
-error whose position collides with an earlier one, so each unit is compiled twice,
-the second time one line lower, and the errors are merged by position. With the CI
-toolchain (Groovy 3.0.21 without the `*jaxb*` jars in `GROOVY_CP`, JDK 17), run from
-the repository root:
+line or column, so a fixed error cannot hide a new one.
+
+The live endpoint blocks, the Confluence `Analyzer`, `Db` and `MacroCatalog` classes
+and the registry probe need the Jira, Confluence and ScriptRunner APIs, which CI does
+not have, so they cannot be type-checked there. On a pull request, the scope check
+fails on every changed Groovy line outside the compiled units (blank lines aside), so
+such a change is never silently green.
+
+With the CI toolchain (Groovy 3.0.21 without the `*jaxb*` jars in `GROOVY_CP`,
+JDK 17), run from the repository root:
 
 ```bash
 bash tools/run-groovy-stc.sh "$(mktemp -d)" stc-current.txt
+git diff -U0 origin/main HEAD -- '*.groovy' | python3 tools/groovy-stc-ratchet.py scope
 ```
 
 The baseline is valid only for the toolchain recorded in it, and it may only shrink;
