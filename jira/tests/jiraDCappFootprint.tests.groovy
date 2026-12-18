@@ -2792,6 +2792,46 @@ t("the card explains a disabled-only app without calling it dormant", {
 t("the card keeps the dormant sentence", {
     Fp.capabilityNote(dormantApp, Locale.ENGLISH).startsWith("Dormant capability.")
 }, true)
+AppFootprint unreadReport = newApp("com.acme.unread")
+unreadReport.workflowModuleListUnread = true
+unreadReport.workflowModulesUnknown = 2
+unreadReport.openWorkflowPositions = 3
+unreadReport.workflowWalkIncomplete = true
+unreadReport.workflowCapability = Fp.CAPABILITY_UNKNOWN
+String unreadNote = Fp.capabilityNote(unreadReport, Locale.ENGLISH)
+ok("an unknown verdict names each measured gap without presenting a zero",
+    unreadNote.startsWith("Unknown.") && unreadNote.contains("module list could not be read") &&
+    unreadNote.contains("2 module(s) could not be read") &&
+    unreadNote.contains("3 unattributed position(s)") && unreadNote.contains("could not be walked"))
+AppFootprint noDeclaredGaps = newApp("com.acme.unproven")
+noDeclaredGaps.workflowCapability = Fp.CAPABILITY_UNKNOWN
+check("an unknown verdict does not invent a reason",
+    Fp.capabilityNote(noDeclaredGaps, Locale.ENGLISH).trim(),
+    "Unknown. Whether this app contributes to a workflow could not be established.")
+check("an attributed app needs no empty-state explanation", Fp.capabilityNote(classOwner, Locale.ENGLISH), "")
+ok("dormant cannot be mistaken for a measured zero in the table",
+    Fp.extensionPointCell(dormantApp, Locale.ENGLISH).contains(">dormant</span>"))
+check("dormant card counts available modules, not configured positions",
+    Fp.extensionPointLabel(dormantApp, Locale.ENGLISH),
+    " &middot; " + dormantApp.workflowModuleKeys.size() + " available")
+check("disabled card counts disabled modules, not configured positions",
+    Fp.extensionPointLabel(disabledOnlyApp, Locale.ENGLISH),
+    " &middot; " + disabledOnlyApp.workflowModuleKeys.size() + " disabled")
+check("unknown card does not label any module as available", Fp.extensionPointLabel(unreadReport, Locale.ENGLISH), "")
+AppFootprint workflowCard = new AppFootprint(extensionPointCount: 4, postFunctionCount: 2,
+    orderingRiskCount: 1, workflowWalkIncomplete: true)
+check("a configured card labels only the post function count",
+    Fp.extensionPointLabel(workflowCard, Locale.ENGLISH), " &middot; 2 Post Fn")
+String lowerBoundCell = Fp.extensionPointCell(workflowCard, Locale.ENGLISH)
+ok("an incomplete walk alone makes the attributed count a lower bound",
+    lowerBoundCell.startsWith("4<span") && lowerBoundCell.contains("&#42;"))
+check("a known ordering risk is highlighted without an uncertainty marker",
+    Fp.orderingCell(workflowCard, Locale.ENGLISH), '<span class="warn">1</span>')
+check("the card omits an empty module diagnostics list", Fp.workflowModuleNotesHtml(dormantApp), "")
+String unreadModuleNotes = Fp.workflowModuleNotesHtml(measuredApp)
+ok("the card shows the unavailable module alongside its reason",
+    unreadModuleNotes.contains("com.acme.app:condition-d</span>: Disabled. Implementation class unavailable") &&
+    unreadModuleNotes.contains("</ul>"))
 t("the card does not call an unknown verdict a number", {
     Fp.extensionPointCell(disabledUnknownApp, Locale.ENGLISH).contains("unknown")
 }, true)
