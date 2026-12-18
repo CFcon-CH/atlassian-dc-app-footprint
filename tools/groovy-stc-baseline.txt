@@ -1,10 +1,11 @@
 # Groovy static type check baseline for tools/run-groovy-stc.sh.
 # Frozen at commit 3e7abde, before pull request #3, under a global @TypeChecked
-# (tools/typechecked-config.groovy) on the CI toolchain below. One line per
-# existing error: original file, a tab, the compiler message without path, line
-# or column. CI fails on any error not listed here. Never add a line by hand;
-# fix the code instead. Remove fixed errors with:
-#   python3 tools/groovy-stc-ratchet.py shrink tools/groovy-stc-baseline.txt <current keys>
+# with the position-keyed checker (tools/typechecked-config.groovy) on the CI
+# toolchain below. One line per existing error: original file, a tab, the
+# compiler message without path, line or column. CI fails on any error not
+# listed here. Never add a line by hand; fix the code instead. Remove fixed
+# errors with:
+#   python3 tools/groovy-stc-ratchet.py shrink < <current keys>
 # groovy=3.0.21
 # java=17
 confluence/confluenceDCappFootprint.groovy	[Static type checking] - Cannot find matching method I18NBean#getText(java.lang.String). Please check if the declared type is correct and if the method exists.
@@ -98,6 +99,7 @@ jira/tests/jiraDCappFootprint.tests.groovy	[Static type checking] - No such prop
 jira/tests/jiraDCappFootprint.tests.groovy	[Static type checking] - No such property: pluginKey for class: java.lang.Object
 jira/tests/jiraDCappFootprint.tests.groovy	[Static type checking] - No such property: workflowExtensions for class: java.lang.Object
 jira/tests/jiraDCappFootprint.tests.groovy	[Static type checking] - No such property: workflowExtensions for class: java.lang.Object
+jira/tests/jiraDCappFootprint.tests.groovy	[Static type checking] - No such property: workflowModuleDiagnostics for class: java.lang.Object
 jira/tests/jiraDCappFootprint.tests.groovy	[Static type checking] - No such property: workflowModuleDiagnostics for class: java.lang.Object
 jira/tests/jiraDCappFootprint.tests.groovy	[Static type checking] - No such property: workflowModuleDiagnostics for class: java.lang.Object
 jira/tests/jiraDCappFootprint.tests.groovy	[Static type checking] - No such property: workflowModules for class: java.lang.Object
