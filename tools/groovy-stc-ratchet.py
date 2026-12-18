@@ -16,8 +16,9 @@ one new error with a different message must not cancel out.
 
 Code outside the units, the live endpoint blocks for example, needs the Jira,
 Confluence and ScriptRunner APIs and cannot be compiled here. The scope guard
-fails on any changed Groovy line outside the units, so such a change is never
-silently green.
+reports every changed Groovy line outside the units and every Groovy file that
+was deleted, renamed or copied outside them or changed as binary, so such a
+change is never silently green. A diff it cannot fully read aborts it.
 
 Every command reads standard input and takes no file argument:
   units                  unit name and source file name, one unit per line
@@ -29,13 +30,14 @@ Every command reads standard input and takes no file argument:
                          tools/groovy-stc-baseline.txt does not cover
   shrink                 current keys in; drops fixed keys from the baseline,
                          which never grows
-  scope                  'git diff -U0' in; fails on changed Groovy lines outside
-                         the units
+  scope                  'git diff -U0' in; fails on Groovy changes outside the
+                         units
 """
 
 from argparse import ArgumentParser
 from collections import Counter
 from pathlib import Path
+import re
 from runpy import run_path
 import sys
 
@@ -203,56 +205,240 @@ def shrink(current_text):
     return sum(baseline.values()) - sum(kept.values())
 
 
-def checked_lines():
-    """Return the type-checked line numbers of each file in a unit.
+def line_states():
+    """Return, for each file of a unit, whether each of its lines is type-checked.
 
-    A blank line is neutral wherever it is: it cannot add a type error.
+    A blank line is None: it is neutral wherever it is, as it cannot add a type error.
     """
-    checked = {}
+    states = {}
     for unit in UNITS:
         for path, compiled in unit_files(unit):
             original = path.read_text(encoding="utf-8").splitlines()
-            checked[path.as_posix()] = {number for number, (line, kept) in enumerate(zip(original, compiled), 1)
-                                        if kept.strip() or not line.strip()}
-    return checked
+            states[path.as_posix()] = [bool(kept.strip()) if line.strip() else None
+                                       for line, kept in zip(original, compiled)]
+    return states
 
 
-def changed_lines(diff):
-    """Return {path: changed line numbers} of the new side of a 'git diff -U0'.
+def line_outside(states, number):
+    """Whether a changed line is outside the units; states is None for a file of no unit."""
+    return not states or not 0 < number <= len(states) or states[number - 1] is False
 
-    A pure deletion touches the lines on both sides of the gap.
+
+def gap_outside(states, gap):
+    """Whether lines deleted after line gap (0 for the top) lay outside the units.
+
+    Blank lines are skipped: the deleted lines lay in the scope only if the nearest
+    other lines on both sides do, as a unit's ranges are contiguous. Past either end
+    of a file is in the scope only for a file compiled whole: a cut never reaches
+    the ends of its endpoint.
     """
-    changed, path = {}, None
-    for line in diff.splitlines():
-        if line.startswith("+++ "):
-            name = line[4:]
-            path = name[2:] if name.startswith("b/") else None
-        elif line.startswith("@@ ") and path and path.endswith(".groovy"):
-            start, _, count = line.split()[2].lstrip("+").partition(",")
-            start, count = int(start), int(count or 1)
-            lines = range(start, start + count) if count else (start, start + 1)
-            changed.setdefault(path, set()).update(number for number in lines if number > 0)
-    return changed
+    if not states:
+        return True
+    whole = False not in states
+    above = next((state for state in reversed(states[:gap]) if state is not None), whole)
+    below = next((state for state in states[gap:] if state is not None), whole)
+    return above is False or below is False
+
+
+# Git's C-quoting of a path: these escapes, three-digit octal bytes, plain characters.
+QUOTE_ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
+HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+# Extended header lines that name no path and change no Groovy line.
+NEUTRAL_HEADERS = ("index ", "old mode ", "new mode ", "new file mode ",
+                   "similarity index ", "dissimilarity index ")
+OUTSIDE = "outside the static type check scope; it cannot be type-checked in CI (see CONTRIBUTING.md)"
+
+
+def unquote(name):
+    """Return a path as Git wrote it in a diff, with its C-quoting undone."""
+    if not name.startswith('"'):
+        return name
+    if len(name) < 2 or not name.endswith('"'):
+        raise RatchetError(f"diff: unterminated quoted path {name}")
+    text, raw, index = name[1:-1], bytearray(), 0
+    while index < len(text):
+        char, code, octal = text[index], text[index + 1:index + 2], text[index + 1:index + 4]
+        if char != "\\":
+            raw += char.encode("utf-8")
+            index += 1
+        elif code in QUOTE_ESCAPES:
+            raw.append(QUOTE_ESCAPES[code])
+            index += 2
+        elif len(octal) == 3 and all(digit in "01234567" for digit in octal):
+            raw.append(int(octal, 8))
+            index += 4
+        else:
+            raise RatchetError(f"diff: unknown escape in the quoted path {name}")
+    # A path that is not UTF-8 cannot name a unit, so it is reported, not refused.
+    return raw.decode("utf-8", errors="replace")
+
+
+def side(name, prefix):
+    """Return the path of one side of a '---' or '+++' line, or None for /dev/null."""
+    # Git ends a path that contains a space with a tab there.
+    name = name.removesuffix("\t")
+    if name == "/dev/null":
+        return None
+    path = unquote(name)
+    if not path.startswith(prefix):
+        raise RatchetError(f"diff: expected a path starting with {prefix}, got {name}")
+    return path[len(prefix):]
+
+
+def same_sides(names):
+    """Return the path of a 'diff --git' line whose two sides name one file, else None.
+
+    Both sides are then quoted alike and differ only in their prefix, so they split
+    in the middle, which is unambiguous even for a path with spaces.
+    """
+    half = len(names) // 2
+    old, gap, new = names[:half], names[half:half + 1], names[half + 1:]
+    if gap != " " or len(old) != len(new):
+        return None
+    old, new = unquote(old), unquote(new)
+    return old[2:] if old.startswith("a/") and new.startswith("b/") and old[2:] == new[2:] else None
+
+
+class FileChange:
+    """One file of a diff: its paths (None for a side that does not exist), its kind,
+    its changed lines on the new side and the new lines its pure deletions follow."""
+
+    def __init__(self, names):
+        self.old = self.new = same_sides(names)
+        self.kind, self.lines, self.gaps, self.in_headers = "changed", set(), set(), True
+
+    def touch(self, start, count):
+        if count:
+            self.lines.update(range(start, start + count))
+        else:
+            self.gaps.add(start)
+
+    def header(self, line):
+        """Apply one extended header line."""
+        for word, kind in (("rename", "renamed"), ("copy", "copied")):
+            if line.startswith(f"{word} from "):
+                self.old, self.kind = unquote(line[len(word) + 6:]), kind
+                return
+            if line.startswith(f"{word} to "):
+                self.new = unquote(line[len(word) + 4:])
+                return
+        if line.startswith("--- "):
+            self.old = side(line[4:], "a/")
+        elif line.startswith("+++ "):
+            self.new = side(line[4:], "b/")
+        elif line.startswith("deleted file mode "):
+            self.new = None
+        elif line.startswith("Binary files ") and line.endswith(" differ"):
+            self.kind = "binary"
+        elif not line.startswith(NEUTRAL_HEADERS):
+            raise RatchetError(f"diff: unexpected line {line!r}")
+
+    def finding(self, checked):
+        """Return (path, what) if the whole file is a finding, else None."""
+        if self.new is None:
+            return self.old, "deleted"
+        if self.kind == "binary":
+            return self.new, "changed as binary"
+        if self.kind != "changed" and self.new not in checked:
+            return self.new, f"{self.kind} from {self.old}"
+        return None
+
+
+def body_line(left, line):
+    """Consume a line of the current hunk's body, left = [removed, added] lines to come.
+
+    Return False if no body line is due. A body is taken by its counts, so a changed
+    line that reads like a header is never taken for one.
+    """
+    removed, added = left
+    if removed and line.startswith("-"):
+        left[0] -= 1
+    elif added and not removed and line.startswith("+"):
+        left[1] -= 1
+    elif removed or added:
+        if not line.startswith("\\ "):  # '\ No newline at end of file'
+            raise RatchetError(f"diff: a hunk ends early at {line!r}")
+    else:
+        return False
+    return True
+
+
+def file_line(changes, left, line):
+    """Read a line between hunk bodies: a file's start, header or hunk header."""
+    change = changes[-1] if changes else None
+    hunk = HUNK.match(line)
+    if line.startswith("diff --git "):
+        changes.append(FileChange(line[11:]))
+    elif change is None:
+        raise RatchetError(f"diff: expected 'diff --git', got {line!r}")
+    elif hunk:
+        change.in_headers = False
+        left[:] = [int(hunk[2] or 1), int(hunk[4] or 1)]
+        if change.new is not None:
+            change.touch(int(hunk[3]), left[1])
+    elif line.startswith("\\ ") and not change.in_headers:
+        return
+    elif change.in_headers and not line.startswith("@@"):
+        change.header(line)
+    else:
+        raise RatchetError(f"diff: unexpected line {line!r}")
+
+
+def parse_diff(diff):
+    """Return the FileChange of every file in a 'git diff -U0'; anything unexpected aborts."""
+    changes, left = [], [0, 0]
+    # Git ends every line with a newline; a changed line may hold any other line break.
+    for line in diff.removesuffix("\n").split("\n") if diff else ():
+        if not body_line(left, line):
+            file_line(changes, left, line)
+    if any(left):
+        raise RatchetError("diff: the last hunk is incomplete")
+    if any(change.old is None and change.new is None for change in changes):
+        raise RatchetError("diff: a file change names no path")
+    return changes
+
+
+def escape(value, is_property=False):
+    """Escape a workflow command's message, or one of its properties."""
+    value = value.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+    return value.replace(":", "%3A").replace(",", "%2C") if is_property else value
+
+
+def runs(numbers):
+    """Return the contiguous [first, last] runs of sorted line numbers."""
+    found = []
+    for number in numbers:
+        if found and found[-1][1] == number - 1:
+            found[-1][1] = number
+        else:
+            found.append([number, number])
+    return found
 
 
 def scope(diff, out):
-    checked, outside, total = checked_lines(), 0, 0
-    for path, lines in sorted(changed_lines(diff).items()):
-        total += len(lines)
-        missing = sorted(lines - checked.get(path, set()))
-        outside += len(missing)
-        # Report contiguous runs, not every line.
-        runs = []
-        for number in missing:
-            if runs and runs[-1][1] == number - 1:
-                runs[-1][1] = number
-            else:
-                runs.append([number, number])
-        for first, last in runs:
-            out.write(f"::error file={path},line={first},endLine={last}::Groovy change outside the static "
-                      "type check scope; it cannot be type-checked in CI (see CONTRIBUTING.md)\n")
-    out.write(f"Groovy scope: {total} changed line(s), {outside} outside the type-checked units\n")
-    return 1 if outside else 0
+    units, outside, total, files = line_states(), 0, 0, 0
+    changes = [change for change in parse_diff(diff)
+               if any(path and path.endswith(".groovy") for path in (change.old, change.new))]
+    for change in sorted(changes, key=lambda change: (change.new or change.old, change.old or "")):
+        finding = change.finding(units)
+        if finding:
+            path, what = finding
+            files += 1
+            out.write(f"::error file={escape(path, True)}::{escape(f'Groovy file {what} {OUTSIDE}')}\n")
+        if change.new is None:
+            continue
+        states, path = units.get(change.new), escape(change.new, True)
+        lines = sorted(number for number in change.lines if line_outside(states, number))
+        gaps = sorted(gap for gap in change.gaps if gap_outside(states, gap))
+        total += len(change.lines) + len(change.gaps)
+        outside += len(lines) + len(gaps)
+        for first, last in runs(lines):
+            out.write(f"::error file={path},line={first},endLine={last}::{escape(f'Groovy change {OUTSIDE}')}\n")
+        for gap in gaps:
+            out.write(f"::error file={path},line={max(gap, 1)}::{escape(f'Groovy deletion {OUTSIDE}')}\n")
+    out.write(f"Groovy scope: {total} changed line(s) or deletion(s), {outside} outside the type-checked units; "
+              f"{files} file(s) deleted, moved or binary outside them\n")
+    return 1 if outside or files else 0
 
 
 def main():
@@ -269,7 +455,10 @@ def main():
         commands.add_parser(name)
     args = parser.parse_args()
     try:
-        stdin = "" if args.command in ("units", "source") else sys.stdin.read()
+        # Bytes, so no line break is translated. A changed line in a diff need not be
+        # UTF-8; its paths are, or C-quoted.
+        errors = "replace" if args.command == "scope" else "strict"
+        stdin = "" if args.command in ("units", "source") else sys.stdin.buffer.read().decode("utf-8", errors)
         if args.command == "units":
             sys.stdout.write("".join(f"{unit}\t{files[0].name}\n" for unit, files in UNITS.items()))
             sys.stdout.write(f"{PROBE}\tProbe.groovy\n")

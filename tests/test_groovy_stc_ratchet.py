@@ -1,7 +1,10 @@
 from contextlib import redirect_stderr, redirect_stdout
-from io import StringIO
+from io import BytesIO, StringIO, TextIOWrapper
+import os
 from pathlib import Path
 import runpy
+import shlex
+import subprocess
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -31,7 +34,8 @@ FILES = {
 
 def invoke(*args, stdin=""):
     out, err = StringIO(), StringIO()
-    with (patch("sys.argv", [str(TOOL), *args]), patch("sys.stdin", StringIO(stdin)),
+    data = stdin if isinstance(stdin, bytes) else stdin.encode("utf-8")
+    with (patch("sys.argv", [str(TOOL), *args]), patch("sys.stdin", TextIOWrapper(BytesIO(data), encoding="utf-8")),
           redirect_stdout(out), redirect_stderr(err)):
         with pytest.raises(SystemExit) as exit_info:
             runpy.run_path(str(TOOL), run_name="__main__")
@@ -241,44 +245,251 @@ def test_check_reports_a_missing_baseline(checkout):
     assert "groovy-stc-baseline.txt" in result.stderr
 
 
-def diff(path, *hunks, old=None):
-    old = f"a/{path}" if old is None else old
-    new = "/dev/null" if path is None else f"b/{path}"
-    return f"diff --git x y\n--- {old}\n+++ {new}\n" + "".join(f"{hunk}\n+x\n" for hunk in hunks)
+WORKFLOW = TOOL.parents[1] / ".github" / "workflows" / "ci.yml"
+PROBE_FILE = "confluence/tools/scriptRunnerRegistryProbe.groovy"
+CONFLUENCE = "confluence/confluenceDCappFootprint.groovy"
+OUTSIDE = "outside the static type check scope; it cannot be type-checked in CI (see CONTRIBUTING.md)"
+# Git as on a fresh CI runner: no global or system configuration, no inherited repository.
+GIT_ENV = {**{name: value for name, value in os.environ.items() if not name.startswith("GIT_")},
+           "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+           "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com",
+           "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}
 
 
-def test_scope_passes_changes_inside_the_units_and_on_blank_lines(checkout):
-    changes = (diff(ENDPOINT, "@@ -2,2 +2,3 @@")            # the cut: Fp
-               + diff(ENDPOINT, "@@ -3 +3 @@ void f()")      # a count of one is implicit
-               + diff(HARNESS, "@@ -0,0 +1,2 @@")
-               + diff("confluence/confluenceDCappFootprint.groovy", "@@ -1,0 +1 @@", "@@ -8 +7,2 @@")
-               + diff("tools/typechecked-config.groovy", "@@ -0,0 +1 @@", old="/dev/null")
-               + diff("README.md", "@@ -1 +1,40 @@")          # not Groovy
-               + diff(None, "@@ -1,9 +0,0 @@", old="a/old.groovy"))  # a deleted file
-    # Line 12 of the Confluence endpoint is blank: the file ends with a newline only.
-    (checkout / "confluence/confluenceDCappFootprint.groovy").write_text(CONFLUENCE_ENDPOINT + "\n", encoding="utf-8")
-    result = invoke("scope", stdin=changes + diff("confluence/confluenceDCappFootprint.groovy", "@@ -11,0 +12 @@"))
-    assert (result.returncode, result.stdout) == (0, "Groovy scope: 10 changed line(s), 0 outside the type-checked units\n")
+def ci_diff_command():
+    """Return the scope step's own 'git diff' command, so the tests feed the tool what CI does."""
+    commands = [line.strip() for line in WORKFLOW.read_text(encoding="utf-8").splitlines()
+                if line.strip().startswith("git diff ")]
+    assert len(commands) == 1
+    return shlex.split(commands[0].split(" > ")[0])
 
 
-def test_scope_fails_on_changes_outside_the_units(checkout):
-    changes = (diff(ENDPOINT, "@@ -1 +1 @@", "@@ -6,0 +7,2 @@")        # import and the live endpoint
-               + diff(ENDPOINT, "@@ -3,1 +2,0 @@")                     # a deletion touches lines 2 and 3
-               + diff("confluence/confluenceDCappFootprint.groovy", "@@ -5,2 +5,2 @@")  # Analyzer
-               + diff("confluence/tools/scriptRunnerRegistryProbe.groovy", "@@ -0,0 +1,3 @@", old="/dev/null"))
-    result = invoke("scope", stdin=changes)
+def git(*args):
+    return subprocess.run(["git", *args], check=True, capture_output=True, env=GIT_ENV).stdout
+
+
+def write(name, content):
+    path = Path(name)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content if isinstance(content, bytes) else content.encode("utf-8"))
+
+
+def commit():
+    git("add", "-A")
+    git("commit", "-q", "--allow-empty", "-m", "commit")
+
+
+def ci_scope(*options):
+    """Commit the work tree and run scope on the CI diff of that commit, options added to it."""
+    commit()
+    command = ci_diff_command()
+    result = invoke("scope", stdin=git(command[1], *options, *command[2:]))
+    return SimpleNamespace(returncode=result.returncode, lines=result.stdout.splitlines(), stderr=result.stderr)
+
+
+def change(path, first, last=None):
+    return f"::error file={path},line={first},endLine={first if last is None else last}::Groovy change {OUTSIDE}"
+
+
+def summary(changes, outside, files):
+    return (f"Groovy scope: {changes} changed line(s) or deletion(s), {outside} outside the type-checked units; "
+            f"{files} file(s) deleted, moved or binary outside them")
+
+
+@pytest.fixture
+def repo(checkout):
+    # As bytes, so the edits below change exactly the lines they mean to on every OS.
+    for name, text in {**FILES, PROBE_FILE: "def probe = 1\ndef more = 2\n"}.items():
+        write(name, text)
+    git("init", "-q")
+    commit()
+    return checkout
+
+
+def test_the_tests_feed_the_scope_step_its_own_diff_command():
+    assert ci_diff_command() == ["git", "diff", "-U0", "--no-color", "--no-ext-diff", "HEAD^1", "HEAD",
+                                 "--", "*.groovy"]
+
+
+def test_scope_passes_changes_inside_the_units_and_on_blank_lines(repo):
+    write(ENDPOINT, JIRA_ENDPOINT.replace("    int a\n", "    long a\n    int b\n"))   # the cut: Fp
+    write(HARNESS, FILES[HARNESS] + "def v = 3\n")
+    write(CONFLUENCE, CONFLUENCE_ENDPOINT + "\n")                                     # a blank line
+    write("tools/typechecked-config.groovy", "println 1\nprintln 2\n")
+    write("README.md", "not Groovy\n")
+    result = ci_scope()
+    assert (result.returncode, result.lines) == (0, [summary(5, 0, 0)])
+
+
+def test_scope_reports_changes_outside_the_units(repo):
+    endpoint = JIRA_ENDPOINT.replace("import x\n", "import y\n").replace("    int a\n", "")
+    write(ENDPOINT, endpoint + "def more = 2\ndef most = 3\n")    # import, a deletion in the cut, the live endpoint
+    write(CONFLUENCE, CONFLUENCE_ENDPOINT.replace("class Analyzer {\n", "class Analyzer {\n    int n\n"))
+    write(PROBE_FILE, "def probe = 1\ndef more = 2\ndef third = 3\n")
+    result = ci_scope()
     assert result.returncode == 1
-    message = "::Groovy change outside the static type check scope; it cannot be type-checked in CI (see CONTRIBUTING.md)"
-    assert result.stdout.splitlines() == [
-        f"::error file=confluence/confluenceDCappFootprint.groovy,line=5,endLine=6{message}",
-        f"::error file=confluence/tools/scriptRunnerRegistryProbe.groovy,line=1,endLine=3{message}",
-        f"::error file={ENDPOINT},line=1,endLine=1{message}",
-        f"::error file={ENDPOINT},line=7,endLine=8{message}",
-        "Groovy scope: 10 changed line(s), 8 outside the type-checked units",
+    assert result.lines == [
+        change(CONFLUENCE, 6),
+        change(PROBE_FILE, 3),
+        change(ENDPOINT, 1),
+        change(ENDPOINT, 8, 9),
+        summary(6, 5, 0),
     ]
 
 
-def test_scope_treats_a_deletion_at_the_top_as_touching_line_one(checkout):
-    result = invoke("scope", stdin=diff(ENDPOINT, "@@ -1 +0,0 @@"))
+def test_scope_reports_new_paths_git_quotes_or_ends_with_a_tab(repo):
+    for name in ("scope with spaces.groovy", "scope \u00fc.groovy", "jira/a,b.groovy"):
+        write(name, "def x = 1\n")
+    result = ci_scope()
     assert result.returncode == 1
-    assert result.stdout.splitlines()[-1] == "Groovy scope: 1 changed line(s), 1 outside the type-checked units"
+    assert result.lines == [
+        change("jira/a%2Cb.groovy", 1),
+        change("scope with spaces.groovy", 1),
+        change("scope \u00fc.groovy", 1),
+        summary(3, 3, 0),
+    ]
+
+
+def test_scope_reports_deleted_files(repo):
+    write("jira/empty.groovy", "")
+    commit()
+    for name in (PROBE_FILE, "jira/empty.groovy"):
+        Path(name).unlink()
+    result = ci_scope()
+    assert result.returncode == 1
+    assert result.lines == [
+        f"::error file={PROBE_FILE}::Groovy file deleted {OUTSIDE}",
+        f"::error file=jira/empty.groovy::Groovy file deleted {OUTSIDE}",
+        summary(0, 0, 2),
+    ]
+
+
+def test_scope_reports_files_renamed_outside_the_units(repo):
+    write("jira/old.groovy", "def a = 1\ndef b = 2\ndef c = 3\ndef d = 4\n")
+    commit()
+    Path(PROBE_FILE).rename("confluence/tools/registry probe.groovy")             # a pure rename
+    Path("jira/old.groovy").unlink()
+    write("jira/new.groovy", "def a = 1\ndef b = 2\ndef c = 3\ndef d = 4\ndef e = 5\n")
+    result = ci_scope()
+    assert result.returncode == 1
+    assert result.lines == [
+        f"::error file=confluence/tools/registry probe.groovy::Groovy file renamed from {PROBE_FILE} {OUTSIDE}",
+        f"::error file=jira/new.groovy::Groovy file renamed from jira/old.groovy {OUTSIDE}",
+        change("jira/new.groovy", 5),
+        summary(1, 1, 2),
+    ]
+
+
+def test_scope_passes_a_file_renamed_into_a_unit(repo):
+    Path(HARNESS).rename("jira/tests/draft.groovy")
+    commit()
+    Path("jira/tests/draft.groovy").rename(HARNESS)
+    result = ci_scope()
+    assert (result.returncode, result.lines) == (0, [summary(0, 0, 0)])
+
+
+def test_scope_reports_a_copy_where_git_detects_copies(repo):
+    write("confluence/tools/copy.groovy", "def probe = 1\ndef more = 2\n")
+    result = ci_scope("-C", "--find-copies-harder")
+    assert result.returncode == 1
+    assert result.lines == [f"::error file=confluence/tools/copy.groovy::Groovy file copied from {PROBE_FILE} "
+                            f"{OUTSIDE}", summary(0, 0, 1)]
+
+
+def test_scope_reports_a_binary_change(repo):
+    write("jira/blob.groovy", b"def x = 1\0\n")
+    result = ci_scope()
+    assert result.returncode == 1
+    assert result.lines == [f"::error file=jira/blob.groovy::Groovy file changed as binary {OUTSIDE}",
+                            summary(0, 0, 1)]
+
+
+def test_scope_reads_hunk_bodies_by_their_counts(repo):
+    write(PROBE_FILE, "def probe = 1\n-- gone\nlast")
+    commit()
+    # Changed lines that read like file headers, a line with a carriage return and a
+    # form feed inside, and no newline at the end on either side.
+    write(PROBE_FILE, "def probe = 1\n++ b/README.md\nx\ry\fz\nlast line")
+    result = ci_scope()
+    assert result.returncode == 1
+    assert result.lines == [change(PROBE_FILE, 2, 4), summary(3, 3, 0)]
+
+
+def test_scope_reports_a_deletion_outside_the_units_between_blank_lines(repo):
+    write(ENDPOINT, JIRA_ENDPOINT + "\ndef gone = 2\n\ndef kept = 3\n")
+    commit()
+    write(ENDPOINT, JIRA_ENDPOINT + "\n\ndef kept = 3\n")
+    result = ci_scope()
+    assert result.returncode == 1
+    assert result.lines == [f"::error file={ENDPOINT},line=9::Groovy deletion {OUTSIDE}", summary(1, 1, 0)]
+
+
+def test_scope_reports_a_deletion_in_a_file_of_no_unit(repo):
+    write(PROBE_FILE, "def probe = 1\n")
+    result = ci_scope()
+    assert result.returncode == 1
+    assert result.lines == [f"::error file={PROBE_FILE},line=1::Groovy deletion {OUTSIDE}", summary(1, 1, 0)]
+
+
+def test_scope_passes_a_deletion_inside_the_units(repo):
+    write(ENDPOINT, JIRA_ENDPOINT.replace("    int a\n", "    int a\n\n    int b\n\n"))
+    commit()
+    write(ENDPOINT, JIRA_ENDPOINT.replace("    int a\n", "    int a\n\n\n"))       # Fp loses b
+    result = ci_scope()
+    assert (result.returncode, result.lines) == (0, [summary(1, 0, 0)])
+
+
+def test_scope_reports_a_deletion_at_the_top_next_to_the_unit(repo):
+    write(ENDPOINT, JIRA_ENDPOINT.replace("import x\n", ""))                          # line 1 is now Fp
+    result = ci_scope()
+    assert result.returncode == 1
+    assert result.lines == [f"::error file={ENDPOINT},line=1::Groovy deletion {OUTSIDE}", summary(1, 1, 0)]
+
+
+def test_scope_reads_named_c_escapes_and_ignores_other_files(checkout):
+    # What Git on Linux writes for a path with a double quote and a backslash.
+    diff = ('diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-a\n+b\n'
+            'diff --git "a/q\\"t\\\\u.groovy" "b/q\\"t\\\\u.groovy"\nnew file mode 100644\n'
+            'index 0000000..e69de29\n--- /dev/null\n+++ "b/q\\"t\\\\u.groovy"\n@@ -0,0 +1 @@\n+x\n')
+    result = invoke("scope", stdin=diff)
+    assert result.returncode == 1
+    assert result.stdout.splitlines() == [change('q"t\\u.groovy', 1), summary(1, 1, 0)]
+
+
+def test_scope_reports_a_change_past_the_end_of_a_unit_file(checkout):
+    diff = f"diff --git a/{HARNESS} b/{HARNESS}\n--- a/{HARNESS}\n+++ b/{HARNESS}\n@@ -2,0 +3 @@\n+x\n"
+    result = invoke("scope", stdin=diff)
+    assert result.stdout.splitlines() == [change(HARNESS, 3), summary(1, 1, 0)]
+
+
+GROOVY = "diff --git a/x.groovy b/x.groovy\n"
+HEADERS = GROOVY + "--- a/x.groovy\n+++ b/x.groovy\n"
+
+
+@pytest.mark.parametrize("diff, reason", [
+    ("index 1..2\n", "expected 'diff --git', got 'index 1..2'"),
+    (GROOVY + '--- "a/x\n', "unterminated quoted path"),
+    (GROOVY + '--- "\n', "unterminated quoted path"),
+    (GROOVY + '--- "a/\\q"\n', "unknown escape in the quoted path"),
+    (GROOVY + "--- c/x.groovy\n", "expected a path starting with a/"),
+    (GROOVY + "similarity 1%\n", "unexpected line 'similarity 1%'"),
+    (GROOVY + "@@ -1 +1\n", "unexpected line '@@ -1 +1'"),
+    (HEADERS + "@@ -1 +1 @@\n+y\n", "a hunk ends early at '+y'"),
+    (HEADERS + "@@ -1 +1 @@\n-y\n", "the last hunk is incomplete"),
+    (HEADERS + "@@ -1 +1 @@\n-y\n+z\nindex 1..2\n", "unexpected line 'index 1..2'"),
+    ("diff --git a/x.groovy b/yy.groovy\nindex 1..2\n", "a file change names no path"),
+])
+def test_scope_aborts_on_a_diff_it_cannot_fully_read(checkout, diff, reason):
+    result = invoke("scope", stdin=diff)
+    assert (result.returncode, result.stdout) == (2, "")
+    assert f"diff: {reason}" in result.stderr
+
+
+def test_scope_of_an_empty_diff_passes(checkout):
+    assert (invoke("scope").returncode, invoke("scope").stdout) == (0, summary(0, 0, 0) + "\n")
+
+
+def test_scope_reads_a_changed_line_that_is_not_utf8(checkout):
+    diff = f"diff --git a/{PROBE_FILE} b/{PROBE_FILE}\n--- a/{PROBE_FILE}\n+++ b/{PROBE_FILE}\n@@ -1 +1 @@\n"
+    result = invoke("scope", stdin=diff.encode("utf-8") + b"-x\n+\xe9\n")
+    assert result.stdout.splitlines() == [change(PROBE_FILE, 1), summary(1, 1, 0)]

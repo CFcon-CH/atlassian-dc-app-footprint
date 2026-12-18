@@ -103,15 +103,17 @@ line or column, so a fixed error cannot hide a new one.
 The live endpoint blocks, the Confluence `Analyzer`, `Db` and `MacroCatalog` classes
 and the registry probe need the Jira, Confluence and ScriptRunner APIs, which CI does
 not have, so they cannot be type-checked there. On a pull request, CI warns about
-every changed Groovy line outside the compiled units (blank lines aside), so such a
-change is never silently green. The local command below exits with 1 in that case.
+every changed Groovy line and every deletion outside the compiled units (blank lines
+aside), and about every Groovy file deleted, renamed or copied outside them or changed
+as binary, so such a change is never silently green. The local command below exits
+with 1 in that case. A diff the scope check cannot fully read fails it, in CI too.
 
 With the CI toolchain (Groovy 3.0.21 without the `*jaxb*` jars in `GROOVY_CP`,
 JDK 17), run from the repository root:
 
 ```bash
 bash tools/run-groovy-stc.sh "$(mktemp -d)" stc-current.txt
-git diff -U0 origin/main HEAD -- '*.groovy' | python3 tools/groovy-stc-ratchet.py scope
+git diff -U0 --no-color --no-ext-diff origin/main HEAD -- '*.groovy' | python3 tools/groovy-stc-ratchet.py scope
 ```
 
 The baseline is valid only for the toolchain recorded in it, and it may only shrink;
