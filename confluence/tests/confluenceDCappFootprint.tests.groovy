@@ -8,17 +8,19 @@
 
 /* ---- 0. stand-ins for the platform types the cut mentions ---------------- */
 
-/* Cfp names five types in method signatures that do not exist outside a running
- * Confluence. None of them carries behaviour that is under test here: the only
- * methods using Plugin / I18NBean / ModuleDescriptor / MacroMetadata are
- * resolvePluginName and resolveMacroDisplayName, and both are out of scope.
- * MultivaluedMap is declared with the one method the parameter helpers call, so
- * FakeParams below is a real stand-in and not a cast. */
+/* Minimal contracts for the platform reads used by the offline cut. */
 interface MultivaluedMap { Object getFirst(String name) }
-interface Plugin { }
-interface I18NBean { }
-interface ModuleDescriptor<T> { }
-interface MacroMetadata { }
+interface Plugin {
+    String getName()
+    String getI18nNameKey()
+    String getKey()
+}
+interface I18NBean { String getText(String key) }
+interface ModuleDescriptor<T> {
+    String getName()
+    String getKey()
+}
+interface MacroMetadata { String getMacroName() }
 
 int passed = 0
 int failed = 0
@@ -141,6 +143,83 @@ Cfp.note(sink, "long", new RuntimeException("x" * 400))
 ok("note truncated", sink.get(2).length() <= 240)
 Cfp.note(null, "no sink", new RuntimeException("ignored"))
 check("note tolerates a null sink", sink.size(), 3)
+
+/* ---- Display names and diagnostic fallbacks ----------------------------- */
+
+class FixturePlugin implements Plugin {
+    String name
+    String i18nNameKey
+    String key = "vendor.app"
+}
+
+class FixtureTranslation implements I18NBean {
+    List<String> requested = []
+    String answer
+    boolean failRead
+
+    String getText(String key) {
+        requested.add(key)
+        if (failRead) {
+            throw new IllegalStateException("translation service unavailable")
+        }
+        return answer
+    }
+}
+
+class FixtureMacroDescriptor implements ModuleDescriptor<Object> {
+    String name
+    String key = "vendor-macro"
+}
+
+class FixtureMacroMetadata implements MacroMetadata {
+    String macroName
+}
+
+FixturePlugin namedPlugin = new FixturePlugin(name: "Descriptor name", i18nNameKey: "vendor.app.name")
+FixtureTranslation translation = new FixtureTranslation(answer: "Localised app")
+check("plugin prefers a real translation", Cfp.resolvePluginName(namedPlugin, translation), "Localised app")
+check("plugin requests its declared i18n key", translation.requested, ["vendor.app.name"])
+for (String missingText : [null, "   ", "vendor.app.name"]) {
+    translation.answer = missingText
+    check("missing translation falls back to descriptor: " + missingText,
+        Cfp.resolvePluginName(namedPlugin, translation), "Descriptor name")
+}
+translation.failRead = true
+check("translation error falls back to descriptor", Cfp.resolvePluginName(namedPlugin, translation), "Descriptor name")
+check("translation error without descriptor falls back to plugin key",
+    Cfp.resolvePluginName(new FixturePlugin(i18nNameKey: "vendor.app.name"), translation), "vendor.app")
+check("missing translation service keeps descriptor", Cfp.resolvePluginName(namedPlugin, null), "Descriptor name")
+translation.requested.clear()
+for (String absentKey : [null, "   "]) {
+    check("unlabelled plugin uses its key: " + absentKey,
+        Cfp.resolvePluginName(new FixturePlugin(name: " ", i18nNameKey: absentKey), translation), "vendor.app")
+}
+check("no i18n lookup without a meaningful key", translation.requested, [])
+
+FixtureMacroMetadata macroMetadata = new FixtureMacroMetadata(macroName: "Published macro")
+check("macro descriptor label takes precedence over metadata",
+    Cfp.resolveMacroDisplayName(new FixtureMacroDescriptor(name: "Display label"), macroMetadata), "Display label")
+check("blank macro label falls back to metadata",
+    Cfp.resolveMacroDisplayName(new FixtureMacroDescriptor(name: " "), macroMetadata), "Published macro")
+check("absent macro metadata falls back to descriptor key",
+    Cfp.resolveMacroDisplayName(new FixtureMacroDescriptor(), null), "vendor-macro")
+for (String unsetMacroName : [null, " "]) {
+    check("unnamed macro metadata falls back to key: " + unsetMacroName,
+        Cfp.resolveMacroDisplayName(new FixtureMacroDescriptor(), new FixtureMacroMetadata(macroName: unsetMacroName)),
+        "vendor-macro")
+}
+
+List<String> reportNotes = ["macro read -> IllegalStateException", "cross-check mismatch"]
+List<String> deliberateNotes = ["cross-check mismatch"]
+check("only failures count as suppressed reads", Cfp.readErrorsOf(reportNotes, deliberateNotes),
+    ["macro read -> IllegalStateException"])
+check("all entries count if none were marked deliberate", Cfp.readErrorsOf(reportNotes, null), reportNotes)
+check("no diagnostics means no suppressed reads", Cfp.readErrorsOf(null, deliberateNotes), [])
+Cfp.observe(reportNotes, deliberateNotes, null)
+check("null observation is dropped", reportNotes, ["macro read -> IllegalStateException", "cross-check mismatch"])
+check("dropping an observation leaves the observation list intact", deliberateNotes, ["cross-check mismatch"])
+check("long diagnostics name five entries and count the rest",
+    Cfp.nameList(["one", "two", "three", "four", "five", "six", "seven"]), "one, two, three, four, five, ... (+2 more)")
 
 /* ---- 7. category heuristic ----------------------------------------------- */
 
