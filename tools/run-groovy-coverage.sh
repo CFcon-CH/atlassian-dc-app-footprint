@@ -15,7 +15,7 @@ for product in jira confluence; do
     cut="$dir/${source##*/}"
     python3 tools/groovy-coverage.py cut "$product" > "$cut"
     java -Xmx2g -Dfile.encoding=UTF-8 -cp "$GROOVY_CP" \
-        org.codehaus.groovy.tools.FileSystemCompiler -d "$dir/classes" "$cut"
+        org.codehaus.groovy.tools.FileSystemCompiler --indy -d "$dir/classes" "$cut"
     # The script body and its closures are the appended test harness, not endpoint
     # code. Its large run() also exceeds the JVM method limit after instrumentation.
     harness_class="${product}DCappFootprint"

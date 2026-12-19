@@ -84,6 +84,20 @@ and branches from the compiled helper sections only. It does not measure the
 Atlassian-dependent parts of the endpoints or the registry probe; those still need
 platform tests. No production source is excluded from Sonar analysis.
 
+The coverage runner compiles with Groovy 3's `--indy`: the default compiler can
+emit two copies of the same decision behind metaclass dispatch checks, so JaCoCo
+counts both even when the harness uses only one. This changes the coverage
+denominators and can change line attribution; it does not change the shipped
+scripts, ScriptRunner settings, or the static type check.
+
+To check that a deliberately unexercised branch still appears in the mapped
+report, use the same classpath and JaCoCo jars with the optional integration test:
+
+```bash
+JACOCO_AGENT_JAR=/path/to/agent.jar JACOCO_CLI_JAR=/path/to/cli.jar \
+    python3 -m pytest tests/test_groovy_coverage.py -k unexercised_branch
+```
+
 ### Groovy static type check
 
 CI compiles the same offline cuts, endpoint plus test harness, and the Groovy tools

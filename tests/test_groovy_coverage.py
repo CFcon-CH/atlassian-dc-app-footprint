@@ -1,12 +1,17 @@
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
+import os
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
 import sys
+from textwrap import dedent
 from types import SimpleNamespace
 from unittest.mock import patch
 from xml.etree import ElementTree as ET
+
+import pytest
 
 
 TOOL = Path(__file__).resolve().parents[1] / "tools" / "groovy-coverage.py"
@@ -106,3 +111,51 @@ def test_wrong_report_source_fails_closed(tmp_path, monkeypatch):
 
 def test_import_does_not_run_command_line():
     assert callable(runpy.run_path(str(TOOL))["main"])
+
+
+def test_offline_runner_keeps_an_unexercised_branch(tmp_path):
+    agent = os.getenv("JACOCO_AGENT_JAR", "")
+    cli = os.getenv("JACOCO_CLI_JAR", "")
+    if not (os.getenv("GROOVY_CP") and agent and cli):
+        pytest.skip("requires the offline Groovy and JaCoCo toolchain")
+
+    tools = tmp_path / "tools"
+    tools.mkdir()
+    shutil.copy2(TOOL, tools)
+    body = dedent("""\
+        class Probe {
+            static String classify(int count) {
+                if (count > 0) {
+                    return 'present'
+                }
+                return 'absent'
+            }
+        }
+        """)
+    sources = {
+        "jira": "class Fp {}\n" + body + "/*\n * REST Endpoint\n */\n",
+        "confluence": "import java.util.regex.Matcher\nimport java.util.regex.Pattern\n"
+        "class Cfp {}\n" + body + "class Analyzer {}\nclass DecisionRead {}\n/*\n * Endpoint\n */\n",
+    }
+    for product, source in sources.items():
+        harness = write_checkout(tmp_path, product, source)
+        harness.write_text("assert Probe.classify(1) == 'present'\n", encoding="utf-8")
+
+    report = tmp_path / "sonar.xml"
+    subprocess.run(
+        ["bash", str(TOOL.with_name("run-groovy-coverage.sh")), str(tmp_path / "work"),
+         str(Path(agent).resolve()), str(Path(cli).resolve()), str(report)],
+        cwd=tmp_path, check=True, timeout=60,
+    )
+    files = {node.get("path"): node for node in ET.parse(report).findall("file")}
+    for product, source in sources.items():
+        file = files[f"{product}/{product}DCappFootprint.groovy"]
+        condition = source.splitlines().index("        if (count > 0) {") + 1
+        absent = source.splitlines().index("        return 'absent'") + 1
+        branches = file.find(f"lineToCover[@lineNumber='{condition}']")
+        assert branches is not None
+        # For Groovy 3.0.21, indy emits one comparison and one jump on its
+        # boolean result. Both bytecode branches retain a missed outcome.
+        assert (branches.get("branchesToCover"), branches.get("coveredBranches")) == ("4", "2")
+        missed_return = file.find(f"lineToCover[@lineNumber='{absent}']")
+        assert missed_return is not None and missed_return.get("covered") == "false"
