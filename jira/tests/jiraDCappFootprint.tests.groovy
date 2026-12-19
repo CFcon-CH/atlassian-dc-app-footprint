@@ -379,6 +379,49 @@ check("failed aggregate association state remains an error",
 check("failed aggregate split state remains an error",
     PageExport.associationSplitState(failedAssociationOutput, true, true), Fp.ERROR)
 
+/* The export distinguishes actual zeroes, lower bounds and unmeasured values. */
+class JiraExportMeasurementCases {
+    static void expectStorage(Closure ok, String label, AppFootprint app,
+                              boolean enabled, boolean split, String expected) {
+        String state = split ? PageExport.associationSplitState(app, enabled, true) :
+            PageExport.associationState(app, enabled)
+        Map<String, Object> summary = [associationState: state, activeAssociationState: state,
+                                       issueFieldAssociations: 0L, activeIssueFieldAssociations: 0L]
+        Map<String, Object> payload = [summary: summary, options: [includeArchived: split]]
+        String storage = PageExport.render(payload, new DecisionRead(), Locale.US).storage
+        String metric = split ? 'Issue-field associations - active' : 'Issue-field associations - all'
+        ok.call(label + ' (' + metric + ') is exported as ' + expected,
+            storage.contains('<tr><td><p>' + metric + '</p></td><td><p>' + expected + '</p></td></tr>'))
+    }
+
+    static void run(Closure check, Closure ok) {
+        measure(check, ok, 'measured zero', [Fp.MEASURED], Fp.MEASURED, '0')
+        measure(check, ok, 'incomplete lower bound', [Fp.MEASURED, Fp.BUDGET], Fp.PARTIAL, '0 *')
+        measure(check, ok, 'failed read outranks an exhausted budget', [Fp.BUDGET, Fp.ERROR], Fp.ERROR, 'n/m')
+        measure(check, ok, 'exhausted budget outranks unevaluated fields', [Fp.NOT_EVALUATED, Fp.BUDGET], Fp.BUDGET, 'n/m')
+        measure(check, ok, 'unevaluated fields', [Fp.NOT_EVALUATED], Fp.NOT_EVALUATED, 'n/e')
+        AppFootprint empty = new AppFootprint()
+        expectStorage(ok, 'no fields with counting disabled', empty, false, false, 'off')
+        expectStorage(ok, 'no fields with counting disabled', empty, false, true, 'off')
+        check.call('a disabled archive split does not reinterpret measured totals',
+            PageExport.associationSplitState(empty, true, false), Fp.DISABLED)
+    }
+
+    static void measure(Closure check, Closure ok, String label, List<String> fields,
+                        String expectedState, String expectedDisplay) {
+        AppFootprint sample = new AppFootprint()
+        for (String state : fields) {
+            sample.customFields.add(new CustomFieldFootprint(issuesWithValueState: state, issueSplitState: state))
+        }
+        check.call(label + ' in totals', PageExport.associationState(sample, true), expectedState)
+        check.call(label + ' in the archive split', PageExport.associationSplitState(sample, true, true), expectedState)
+        expectStorage(ok, label, sample, true, false, expectedDisplay)
+        expectStorage(ok, label, sample, true, true, expectedDisplay)
+    }
+}
+
+JiraExportMeasurementCases.run(check, ok)
+
 /* ---- 8. aggregation ------------------------------------------------------ */
 
 AppFootprint app = new AppFootprint()
