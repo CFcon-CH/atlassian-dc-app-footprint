@@ -1302,6 +1302,43 @@ ok("Jira page-export summary labels active Project reach",
 ok("Jira page-export summary labels archived Issue reach",
     archiveParitySummaryHtml.contains("Issues in the reach of an app - archived"))
 
+// A reach subtotal is not an independent measurement if its inventory is
+// incomplete. Conversely, a disabled partition must not display a stale count.
+AppFootprint reachForExport = new AppFootprint()
+reachForExport.finish()
+check("unmeasured app reach stays unevaluated in the export state",
+    PageExport.reachState(reachForExport, true), Fp.NOT_EVALUATED)
+WorkflowReference reachForExportWorkflow = new WorkflowReference(name: "Report workflow",
+    references: 1, reachState: Fp.MEASURED)
+reachForExportWorkflow.projectKeys.add("ALPHA")
+reachForExport.workflowReferences.add(reachForExportWorkflow)
+reachForExport.finish([ALPHA: 14L])
+check("complete app reach is measured in the export state",
+    PageExport.reachState(reachForExport, true), Fp.MEASURED)
+check("disabled app reach ignores known evidence",
+    PageExport.reachState(reachForExport, false), Fp.DISABLED)
+reachForExport.finish([:])
+check("a missing project issue count makes app reach partial in the export state",
+    PageExport.reachState(reachForExport, true), Fp.PARTIAL)
+
+Map<String, Object> reportReachSummary = [
+    reachState: PageExport.summaryState(true, true),
+    impactedProjects: 1, impactedIssues: 14L,
+    activeReachState: PageExport.summaryState(true, false),
+    activeImpactedProjects: 1, activeImpactedIssues: 14L,
+    archivedReachState: PageExport.summaryState(false, true),
+    archivedImpactedProjects: 2, archivedImpactedIssues: 7L
+]
+String reachSummaryHtml = PageExport.renderSummary(reportReachSummary, Locale.US, false)
+ok("export labels the known project count as a lower bound",
+    reachSummaryHtml.contains("<td><p>Projects touched by an app - all</p></td><td><p>1 *</p></td>"))
+ok("export labels the known issue count as a lower bound",
+    reachSummaryHtml.contains("<td><p>Issues in the reach of an app - all</p></td><td><p>14 *</p></td>"))
+ok("export retains the measured active issue count",
+    reachSummaryHtml.contains("<td><p>Issues in the reach of an app - active</p></td><td><p>14</p></td>"))
+ok("export hides a stale archived issue count when archive scanning is off",
+    reachSummaryHtml.contains("<td><p>Issues in the reach of an app - archived</p></td><td><p>off</p></td>"))
+
 Map<String, Object> archiveParityAppRow = [
     pluginKey: "example.app", displayName: "Example", vendor: "Vendor", version: "1",
     enabled: true, state: "ENABLED", systemProvided: false, detected: true,
