@@ -3388,6 +3388,25 @@ t("position by position too",
     { orderingApp.asMap(false).footprint.workflowExtensions[0].followedByUnknown }, 1)
 t("and with its status",
     { orderingApp.asMap(false).footprint.workflowExtensions[0].orderingStatus }, "UNKNOWN")
+/* Another app view uses the classified post-function alongside other extension kinds. */
+AppFootprint mixedWorkflowApp = newApp("com.acme.app")
+mixedWorkflowApp.workflowExtensions.addAll([
+    foreignAndUnknown[0],
+    new WorkflowExtension(kind: Fp.KIND_VALIDATOR, workflowName: "WF", scope: "Transition", transitionId: 1),
+    new WorkflowExtension(kind: Fp.KIND_PRE_FUNCTION, workflowName: "WF", scope: "Transition", transitionId: 1),
+    new WorkflowExtension(kind: Fp.KIND_CONDITION, workflowName: "WF", scope: "Global", transitionId: 2)
+])
+mixedWorkflowApp.finish()
+Map<String, Object> mixedWorkflowReport = (Map<String, Object>) mixedWorkflowApp.asMap(false).get("footprint")
+check("workflow summary counts the validator as its own kind", mixedWorkflowReport.get("validators"), 1)
+check("workflow summary counts the pre-function separately", mixedWorkflowReport.get("preFunctions"), 1)
+check("workflow summary records a proven foreign follower as an ordering risk",
+    mixedWorkflowReport.get("orderingRisks"), 1)
+check("workflow summary counts one workflow for several extension points",
+    mixedWorkflowReport.get("extensionWorkflows"), 1)
+check("workflow summary counts distinct transitions, not individual extension points",
+    mixedWorkflowReport.get("extensionTransitions"), 2)
+
 ok("the summary carries the open ordering count",
     endpointText.contains('orderingUnknown: totalOrderingUnknown,'))
 ok("the card marks a zero that an unknown follower could change",
