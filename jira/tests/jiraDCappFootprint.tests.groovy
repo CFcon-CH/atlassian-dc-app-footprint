@@ -107,6 +107,23 @@ class JiraPresentationCases {
 JiraPresentationCases.pluginNames(check)
 JiraPresentationCases.moduleLandscape(check, ok)
 
+/* ---- Export boundary: provider errors and older figure encodings --------- */
+
+check("export error keeps the exception type and trims its provider message",
+    PageExport.errorDetail(new java.io.IOException("  application link unavailable \t")),
+    "IOException: application link unavailable")
+check("export error does not add an empty message suffix",
+    PageExport.errorDetail(new java.io.IOException(" \t ")), "IOException")
+check("export error without a provider message still names the exception",
+    PageExport.errorDetail(new java.io.IOException()), "IOException")
+
+Map<String, Object> exportLegacySummary = [apps: " 17 ", observations: "not reported"]
+String exportLegacyStorage = PageExport.render([summary: exportLegacySummary], new DecisionRead(), Locale.US).storage
+ok("export renders a numeric string as a report count",
+    exportLegacyStorage.contains("<td><p>Apps in report</p></td><td><p>17</p></td>"))
+ok("export keeps rendering when an optional figure is not numeric",
+    exportLegacyStorage.contains("<td><p>Observations</p></td><td><p>0</p></td>"))
+
 /* ---- 1. html escaping ---------------------------------------------------- */
 
 check("html null", Fp.html(null), "")
