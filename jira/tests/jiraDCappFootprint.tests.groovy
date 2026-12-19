@@ -330,6 +330,10 @@ check("string trims", Fp.stringParam(params, "n", "x"), "500")
 check("long parse", Fp.longParam(params, "n", 1L), 500L)
 check("long negative keeps default", Fp.longParam(params, "neg", 7L), 7L)
 check("long junk keeps default", Fp.longParam(params, "junk", 9L), 9L)
+check("omitting the issue-count budget retains the caller's default",
+    Fp.longParam(params, "issueBudgetMs", 73000L), 73000L)
+check("an explicitly zero issue-count budget is not replaced by the default",
+    Fp.longParam(new FakeParams(values: [issueBudgetMs: "0"]), "issueBudgetMs", 73000L), 0L)
 check("null params", Fp.stringParam(null, "x", "d"), "d")
 
 /* ---- 5. link building ---------------------------------------------------- */
@@ -610,6 +614,30 @@ check("issue associations", app.issueFieldAssociations, 100L)
 ok("issue associations partial", app.issueFieldAssociationsPartial)
 check("screen placements", app.screenPlacements, 3)
 check("unique screens", app.uniqueScreens, 2)
+
+({ ->
+    ScreenPlacementInfo orphanTab = new ScreenPlacementInfo(tabId: 91L, tabName: "Unresolved screen")
+    ScreenPlacementInfo origin = new ScreenPlacementInfo(tabId: 92L, tabName: "Main", screenId: 19L, screenName: "Edit")
+    ScreenPlacementInfo sharedTab = new ScreenPlacementInfo(tabId: 93L, tabName: "Extra", screenId: 19L, screenName: "Edit")
+    CustomFieldFootprint firstField = new CustomFieldFootprint(name: "First screen field")
+    firstField.screenPlacements.addAll([orphanTab, origin])
+    CustomFieldFootprint anotherField = new CustomFieldFootprint(name: "Second screen field")
+    anotherField.screenPlacements.add(sharedTab)
+    AppFootprint appWithTabs = new AppFootprint()
+    appWithTabs.customFields.addAll([firstField, anotherField])
+    appWithTabs.finish()
+    Map<String, Object> fieldReport = firstField.asMap()
+    check("a tab whose parent screen is unavailable still counts as a placement",
+        fieldReport.get("screenPlacementCount"), 2)
+    check("the unresolved screen must not add a distinct screen to the field",
+        fieldReport.get("uniqueScreenCount"), 1)
+    List<Map<String, Object>> mappedScreens = (List<Map<String, Object>>) fieldReport.get("screens")
+    check("the tab name and id survive without inventing a screen id",
+        [mappedScreens.get(0).get("tabName"), mappedScreens.get(0).get("tabId"), mappedScreens.get(0).get("screenId")],
+        ["Unresolved screen", 91L, null])
+    check("the app counts all three tabs but one unique screen across both fields",
+        [appWithTabs.screenPlacements, appWithTabs.uniqueScreens], [3, 1])
+}).call()
 check("unique screens per field", measured.getUniqueScreenCount(), 2)
 check("workflow count", app.workflowCount, 2)
 check("active workflows", app.activeWorkflowCount, 1)
@@ -1889,6 +1917,9 @@ check("an entry without an id falls back to the last usable one",
 check("an entry that is not a map falls back to the last usable one",
     PageExport.innermostAncestor(
         [ancestors: [[id: "100"], "junk"]] as Map<String, Object>).get("parentId"), "100")
+check("a blank ancestor id is not mistaken for the direct parent",
+    PageExport.innermostAncestor(
+        [ancestors: [[id: "100"], [id: " \t "]]] as Map<String, Object>).get("parentId"), "100")
 check("an array of nothing usable names no parent but stays measured",
     PageExport.innermostAncestor([ancestors: [[title: "x"]]] as Map<String, Object>).get("parentId"), null)
 check("an array of nothing usable is still a measurement",
@@ -3577,6 +3608,64 @@ ok("the report renders the attribution section",
 ok("the instance summary counts the unknown verdicts apart",
     endpointText.contains('workflowCapabilityUnknownApps: totalUnknownWorkflowApps') &&
     endpointText.contains('workflowCapabilityDisabledOnlyApps: totalDisabledOnlyWorkflowApps'))
+
+/* -- report preserves the quality of unresolved evidence -------------------- */
+({ ->
+        AppFootprint evidenceApp = new AppFootprint(pluginKey: "com.acme.inventory", displayName: "Inventory")
+        evidenceApp.recordWorkflowModule(new WorkflowModuleRead(completeKey: "com.acme.inventory:missing", failure: "ignored"))
+        evidenceApp.recordWorkflowModule(new WorkflowModuleRead(moduleKey: "", completeKey: "com.acme.inventory:", failure: "ignored"))
+        evidenceApp.recordWorkflowModule(new WorkflowModuleRead(moduleKey: "condition", completeKey: "com.acme.inventory:condition", enabled: false))
+        evidenceApp.recordWorkflowModule(new WorkflowModuleRead(moduleKey: "condition", completeKey: "com.acme.inventory:condition",
+            enabled: true, failure: "duplicate descriptor must not override the first read"))
+        check.call("unnamed and duplicate module reads never inflate the diagnostics table",
+            evidenceApp.workflowModuleDiagnostics().collect { Map<String, Object> note -> note.get("code") },
+            [Fp.DISABLED_MODULE_CLASS_UNAVAILABLE])
+        check.call("a disabled module is not a diagnostic read error", evidenceApp.diagnostics, [])
+        String disabledOnly = Fp.workflowAttributionHtml([evidenceApp], [], true, Locale.ENGLISH)
+        ok.call("disabled-only evidence is an informational report, not a warning",
+            disabledOnly.contains('class="diag diag-info"') && disabledOnly.contains("DISABLED_MODULE_CLASS_UNAVAILABLE"))
+        evidenceApp.recordWorkflowModule(new WorkflowModuleRead(moduleKey: "unknown", completeKey: "com.acme.inventory:unknown",
+            failure: "class lookup failed"))
+        String unread = Fp.workflowAttributionHtml([evidenceApp], [], true, Locale.ENGLISH)
+        ok.call("failed reads upgrade the visible report to a warning and preserve the failure reason",
+            unread.contains('class="diag diag-warn"') && unread.contains("class lookup failed"))
+
+        List<WorkflowExtension> unowned = [
+            new WorkflowExtension(openReason: "OWNER_NOT_PROVEN"),
+            new WorkflowExtension(className: "a.Native", kind: Fp.KIND_CONDITION, openReason: "OWNER_NOT_PROVEN"),
+            new WorkflowExtension(fullModuleKey: "com.acme.disabled:condition", openReason: "OWNER_NOT_PROVEN",
+                openDisabledCandidates: ["com.acme.disabled"])
+        ]
+        for (int slot = 1; slot <= 7; slot++) {
+            unowned.add(new WorkflowExtension(className: "z.Unknown", kind: Fp.KIND_POST_FUNCTION,
+                workflowName: "Approval", transitionName: "Submit", position: slot,
+                openReason: "WORKFLOW_CLASS_CATALOG_INCOMPLETE", openCandidates: ["com.acme.rival"]))
+        }
+        List<Map<String, Object>> groups = Fp.groupOpenPositions(unowned)
+        check.call("possible owners come first, disabled possible owners next, then no candidate",
+            groups.collect { Map<String, Object> group -> group.get("evidence") },
+            ["z.Unknown", "com.acme.disabled:condition", "a.Native", "no class or type"])
+        check.call("an unknown extension kind is omitted rather than invented", groups.get(3).get("kinds"), [])
+        check.call("the summary still counts all positions when examples have a display limit", Fp.openPositionTotal(groups), 10)
+        String visible = Fp.workflowAttributionHtml([], groups, true, Locale.ENGLISH)
+        ok.call("the HTML marks its abbreviated examples but does not imply that the total is incomplete",
+            visible.contains("10 workflow position(s) without an owner") && visible.contains("; ...") &&
+            !visible.contains("lower bound"))
+
+        Map<String, String> classIndex = [:]
+        List<WorkflowModuleRead> censusReads = []
+        List<String> censusGaps = []
+        List<String> censusNotes = []
+        AppFootprint unnamed = Fp.readHiddenPlugin(new FakeCensusPlugin(key: "com.acme.unlabelled", name: "", descriptors: [
+            new FakeCensusWebModule(key: "java", completeKey: "com.acme.unlabelled:java", moduleClass: String),
+            new FakeCensusWebModule(key: "groovy", completeKey: "com.acme.unlabelled:groovy", moduleClass: groovy.lang.Closure),
+            new FakeCensusWebModule(key: "app", completeKey: "com.acme.unlabelled:app", moduleClass: Op1602ConditionC)
+        ]), new FakeStates(), classIndex, censusReads, censusGaps, censusNotes)
+        check.call("hidden plugins without a readable name retain their stable key in the report",
+            unnamed.displayName, "com.acme.unlabelled")
+        check.call("Java and Groovy framework classes are not claimed as app-specific owner evidence",
+            classIndex, [(Op1602ConditionC.getName()): "com.acme.unlabelled"])
+}).call()
 
 /* -- the owner index covers every plugin, the report filters only list apps ----- */
 
