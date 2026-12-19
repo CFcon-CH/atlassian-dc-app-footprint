@@ -106,7 +106,10 @@ not have, so they cannot be type-checked there. On a pull request, CI warns abou
 every changed Groovy line and every deletion outside the compiled units (blank lines
 aside), and about every Groovy file deleted, renamed or copied outside them or changed
 as binary, so such a change is never silently green. The local command below exits
-with 1 in that case. A diff the scope check cannot fully read fails it, in CI too.
+with 1 in that case. Additions are checked against the current checkout and removals
+against the old scope. For a partially checked file the old source comes from the
+blob named on the diff's `index` line; run against the new side in a repository that
+has that old blob. An unreadable diff or old source fails the check, in CI too.
 
 With the CI toolchain (Groovy 3.0.21 without the `*jaxb*` jars in `GROOVY_CP`,
 JDK 17), run from the repository root:

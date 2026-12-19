@@ -291,6 +291,10 @@ def change(path, first, last=None):
     return f"::error file={path},line={first},endLine={first if last is None else last}::Groovy change {OUTSIDE}"
 
 
+def deletion(path, location):
+    return f"::error file={path}::Groovy deletion ({location}) {OUTSIDE}"
+
+
 def summary(changes, outside, files):
     return (f"Groovy scope: {changes} changed line(s) or deletion(s), {outside} outside the type-checked units; "
             f"{files} file(s) deleted, moved or binary outside them")
@@ -318,7 +322,7 @@ def test_scope_passes_changes_inside_the_units_and_on_blank_lines(repo):
     write("tools/typechecked-config.groovy", "println 1\nprintln 2\n")
     write("README.md", "not Groovy\n")
     result = ci_scope()
-    assert (result.returncode, result.lines) == (0, [summary(5, 0, 0)])
+    assert (result.returncode, result.lines) == (0, [summary(6, 0, 0)])
 
 
 def test_scope_reports_changes_outside_the_units(repo):
@@ -333,7 +337,8 @@ def test_scope_reports_changes_outside_the_units(repo):
         change(PROBE_FILE, 3),
         change(ENDPOINT, 1),
         change(ENDPOINT, 8, 9),
-        summary(6, 5, 0),
+        deletion(ENDPOINT, "old line 1"),
+        summary(7, 6, 0),
     ]
 
 
@@ -412,7 +417,7 @@ def test_scope_reads_hunk_bodies_by_their_counts(repo):
     write(PROBE_FILE, "def probe = 1\n++ b/README.md\nx\ry\fz\nlast line")
     result = ci_scope()
     assert result.returncode == 1
-    assert result.lines == [change(PROBE_FILE, 2, 4), summary(3, 3, 0)]
+    assert result.lines == [change(PROBE_FILE, 2, 4), deletion(PROBE_FILE, "old lines 2–3"), summary(5, 5, 0)]
 
 
 def test_scope_reports_a_deletion_outside_the_units_between_blank_lines(repo):
@@ -421,14 +426,31 @@ def test_scope_reports_a_deletion_outside_the_units_between_blank_lines(repo):
     write(ENDPOINT, JIRA_ENDPOINT + "\n\ndef kept = 3\n")
     result = ci_scope()
     assert result.returncode == 1
-    assert result.lines == [f"::error file={ENDPOINT},line=9::Groovy deletion {OUTSIDE}", summary(1, 1, 0)]
+    assert result.lines == [deletion(ENDPOINT, "old line 10"), summary(1, 1, 0)]
+
+
+@pytest.mark.parametrize("replacement", ["", "    int checked\n"], ids=["pure deletion", "mixed hunk"])
+def test_scope_reports_removal_of_an_unchecked_gap_between_checked_lines(repo, replacement):
+    # The comment and declaration are not in the cut, but both neighbors are.
+    gap = "// ScriptRunner wiring\n@BaseScript CustomEndpointDelegate delegate\n"
+    write(CONFLUENCE, CONFLUENCE_ENDPOINT.replace("class Cfp {\n", gap + "class Cfp {\n"))
+    commit()
+    # In the mixed case Git includes the changed checked class declaration in
+    # the same hunk. Every added line is in the cut, but not every removal is.
+    current = CONFLUENCE_ENDPOINT
+    if replacement:
+        current = current.replace("class Cfp {\n}", "class Cfp { // checked\n" + replacement + "}")
+    write(CONFLUENCE, current)
+    result = ci_scope()
+    assert result.returncode == 1, result.lines
+    assert result.lines == [deletion(CONFLUENCE, "old lines 3–4"), summary(5 if replacement else 2, 2, 0)]
 
 
 def test_scope_reports_a_deletion_in_a_file_of_no_unit(repo):
     write(PROBE_FILE, "def probe = 1\n")
     result = ci_scope()
     assert result.returncode == 1
-    assert result.lines == [f"::error file={PROBE_FILE},line=1::Groovy deletion {OUTSIDE}", summary(1, 1, 0)]
+    assert result.lines == [deletion(PROBE_FILE, "old line 2"), summary(1, 1, 0)]
 
 
 def test_scope_passes_a_deletion_inside_the_units(repo):
@@ -443,7 +465,7 @@ def test_scope_reports_a_deletion_at_the_top_next_to_the_unit(repo):
     write(ENDPOINT, JIRA_ENDPOINT.replace("import x\n", ""))                          # line 1 is now Fp
     result = ci_scope()
     assert result.returncode == 1
-    assert result.lines == [f"::error file={ENDPOINT},line=1::Groovy deletion {OUTSIDE}", summary(1, 1, 0)]
+    assert result.lines == [deletion(ENDPOINT, "old line 1"), summary(1, 1, 0)]
 
 
 def test_scope_reads_named_c_escapes_and_ignores_other_files(checkout):
@@ -477,7 +499,7 @@ HEADERS = GROOVY + "--- a/x.groovy\n+++ b/x.groovy\n"
     (HEADERS + "@@ -1 +1 @@\n+y\n", "a hunk ends early at '+y'"),
     (HEADERS + "@@ -1 +1 @@\n-y\n", "the last hunk is incomplete"),
     (HEADERS + "@@ -1 +1 @@\n-y\n+z\nindex 1..2\n", "unexpected line 'index 1..2'"),
-    ("diff --git a/x.groovy b/yy.groovy\nindex 1..2\n", "a file change names no path"),
+    ("diff --git a/x.groovy b/yy.groovy\nindex abcd..abcd\n", "a file change names no path"),
 ])
 def test_scope_aborts_on_a_diff_it_cannot_fully_read(checkout, diff, reason):
     result = invoke("scope", stdin=diff)
@@ -492,4 +514,30 @@ def test_scope_of_an_empty_diff_passes(checkout):
 def test_scope_reads_a_changed_line_that_is_not_utf8(checkout):
     diff = f"diff --git a/{PROBE_FILE} b/{PROBE_FILE}\n--- a/{PROBE_FILE}\n+++ b/{PROBE_FILE}\n@@ -1 +1 @@\n"
     result = invoke("scope", stdin=diff.encode("utf-8") + b"-x\n+\xe9\n")
-    assert result.stdout.splitlines() == [change(PROBE_FILE, 1), summary(1, 1, 0)]
+    assert result.stdout.splitlines() == [change(PROBE_FILE, 1), deletion(PROBE_FILE, "old line 1"), summary(2, 2, 0)]
+
+
+@pytest.mark.parametrize("header, start, reason", [
+    (b"", 1, "missing old blob ID"),
+    (b"index deadbeefdeadbeefdeadbeefdeadbeefdeadbeef..abcd\n", 1, "cannot read old blob"),
+    (b"index not-a-blob..abcd\n", 1, "unexpected line"),
+    (None, 0, "removed lines out of range"),
+    (None, 99, "removed lines out of range"),
+])
+def test_scope_aborts_if_old_scope_cannot_be_read(repo, header, start, reason):
+    if header is None:
+        header = b"index " + git("rev-parse", f"HEAD:{ENDPOINT}").strip() + b"..abcd\n"
+    diff = (f"diff --git a/{ENDPOINT} b/{ENDPOINT}\n".encode() + header
+            + f"--- a/{ENDPOINT}\n+++ b/{ENDPOINT}\n@@ -{start} +0,0 @@\n-import x\n".encode())
+    result = invoke("scope", stdin=diff)
+    assert (result.returncode, result.stdout) == (2, "")
+    assert reason in result.stderr
+
+
+def test_scope_aborts_if_only_the_old_cut_is_invalid(repo):
+    write(ENDPOINT, JIRA_ENDPOINT.replace("class Fp {", "class F {"))
+    commit()
+    write(ENDPOINT, JIRA_ENDPOINT)
+    result = ci_scope()
+    assert (result.returncode, result.lines) == (2, [])
+    assert "jira: expected exactly one source marker" in result.stderr
