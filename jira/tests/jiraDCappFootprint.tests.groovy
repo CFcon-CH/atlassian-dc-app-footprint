@@ -168,6 +168,56 @@ class JiraDecisionReadCases {
 
 JiraDecisionReadCases.run(check, ok)
 
+/* Check that the published storage is itself a usable source for the next export. */
+class JiraDecisionCarryOverCases {
+    static void run(Closure check, Closure ok) {
+        String keptKey = 'example.installed'
+        String missingKey = 'example.&retired'
+        String keptNote = '<p><strong>KEEP</strong> &amp; revisit</p>'
+        String missingNote = '<p><em>Review after migration</em></p>'
+        Map<String, String> decisions = [(keptKey): keptNote, (missingKey): missingNote]
+        DecisionRead previous = PageExport.parseDecisions(
+            '<p>cfcon-app-footprint-export/1</p><table><tbody><tr><th>App Key</th><th>Decision</th></tr>' +
+            '<tr><td>example.installed</td><td>' + keptNote + '</td></tr>' +
+            '<tr><td>example.&amp;retired</td><td>' + missingNote + '</td></tr></tbody></table>')
+        check.call('previous page has both decisions', previous.decisions, decisions)
+
+        Map<String, Object> installed = [pluginKey: keptKey, enabled: false, state: 'UNRESOLVED',
+                                        systemProvided: true, detected: false, diagnostics: 2]
+        Map<String, Object> fresh = [pluginKey: 'example.new', enabled: true, detected: true]
+        Map<String, Object> unkeyed = [displayName: 'Unkeyed inventory entry']
+        Map<String, Object> payload = [apps: [installed, fresh, unkeyed]]
+        ExportOutcome absent = PageExport.render(payload, previous, Locale.US)
+        check.call('only the installed decision is counted as carried', absent.decisionsCarried, 1)
+        check.call('the missing app is reported as an orphan', absent.orphanKeys, [missingKey])
+        ok.call('the carry-over warning counts one missing decision out of two',
+            absent.warnings.size() == 1 && absent.warnings.get(0).contains('1 of 2 decision(s)') &&
+            absent.storage.contains('Carry-over warning:'))
+        ok.call('orphan table keeps the escaped key and original decision markup together',
+            absent.storage.contains('<td><p>example.&amp;retired</p></td><td>' + missingNote + '</td>'))
+        ok.call('the identified app has a status cell separate from its notes and decision',
+            absent.storage.contains('<td><p>Disabled (state UNRESOLVED)</p></td>' +
+                '<td><p>System provided, No detectable footprint, Suppressed read errors 2</p></td>' +
+                '<td>' + keptNote + '</td>'))
+        ok.call('an unkeyed inventory entry is not a decision row', !absent.storage.contains('Unkeyed inventory entry'))
+
+        DecisionRead next = PageExport.parseDecisions(absent.storage)
+        check.call('the next export reads both original decisions but no default seed', next.decisions, decisions)
+        Map<String, Object> returned = [pluginKey: missingKey, enabled: true, detected: true]
+        Map<String, Object> restoredPayload = [apps: [installed, fresh, returned]]
+        ExportOutcome restored = PageExport.render(restoredPayload, next, Locale.US)
+        check.call('both decisions are carried once the missing app returns', restored.decisionsCarried, 2)
+        ok.call('the orphan section and warning disappear when all decisions match',
+            restored.orphanKeys.isEmpty() && restored.warnings.isEmpty() &&
+            !restored.storage.contains('Decisions Without a Matching App') &&
+            !restored.storage.contains('Carry-over warning:'))
+        check.call('the reattached decision still round-trips unchanged',
+            PageExport.parseDecisions(restored.storage).decisions, decisions)
+    }
+}
+
+JiraDecisionCarryOverCases.run(check, ok)
+
 /* ---- 2. number formatting ------------------------------------------------ */
 
 check("number null", Fp.number(null, Locale.GERMANY), Fp.NA)
