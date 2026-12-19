@@ -116,6 +116,11 @@ check("link keeps set values", Cfp.link(base, null), "?includeSystem=true")
 check("link override adds", Cfp.link(base, addFormat), "?format=json&includeSystem=true")
 check("link override removes", Cfp.link(base, dropSystem), "?")
 check("link encodes", Cfp.link(encodeMe, null), "?q=a+b%26c")
+Map<String, Object> sparseOverrides = new LinkedHashMap<String, Object>()
+sparseOverrides.put(null, "not a parameter")
+sparseOverrides.put("format", "csv")
+check("a link retains named overrides but does not emit a null parameter name",
+    Cfp.link(base, sparseOverrides), "?format=csv&includeSystem=true")
 
 /* ---- 6. index field, content types, diagnostics -------------------------- */
 
@@ -143,6 +148,19 @@ Cfp.note(sink, "long", new RuntimeException("x" * 400))
 ok("note truncated", sink.get(2).length() <= 240)
 Cfp.note(null, "no sink", new RuntimeException("ignored"))
 check("note tolerates a null sink", sink.size(), 3)
+Cfp.note(sink, "catalogue", new IllegalStateException())
+Cfp.note(sink, "catalogue", new IllegalStateException(" \t "))
+Cfp.note(sink, "catalogue", new IllegalStateException("  unavailable  "))
+check("diagnostic details omit blank messages and trim useful messages", sink.subList(3, 6), [
+    "catalogue -> IllegalStateException", "catalogue -> IllegalStateException",
+    "catalogue -> IllegalStateException: unavailable"
+])
+List<String> standaloneNotes = new ArrayList<String>()
+Cfp.observe(null, standaloneNotes, "not recorded without a report")
+check("no observation is counted without a report", standaloneNotes, [])
+Cfp.observe(standaloneNotes, null, "Catalogue counts disagree")
+check("the report keeps an observation without a separate observation list", standaloneNotes,
+    ["Catalogue counts disagree"])
 
 /* ---- Display names and diagnostic fallbacks ----------------------------- */
 
@@ -220,6 +238,7 @@ check("null observation is dropped", reportNotes, ["macro read -> IllegalStateEx
 check("dropping an observation leaves the observation list intact", deliberateNotes, ["cross-check mismatch"])
 check("long diagnostics name five entries and count the rest",
     Cfp.nameList(["one", "two", "three", "four", "five", "six", "seven"]), "one, two, three, four, five, ... (+2 more)")
+check("an absent diagnostic name list uses the unavailable label", Cfp.nameList(null), Cfp.NA)
 
 /* ---- 7. category heuristic ----------------------------------------------- */
 
@@ -321,6 +340,10 @@ typed.currentContentTypeById.put("1", "page")
 typed.currentContentTypeById.put("2", "page")
 typed.currentContentTypeById.put("3", "blogpost")
 typed.currentContentTypeById.put("4", "  ")
+MacroFootprint missingArchiveType = new MacroFootprint()
+missingArchiveType.archivedContentTypeById.put("5", null)
+check("an archive hit without a reported content type stays in the unknown bucket",
+    missingArchiveType.getArchivedContentTypeCounts(), [unknown: 1])
 check("content types ordered by count then name",
     new ArrayList<String>(typed.getCurrentContentTypeCounts().keySet()), ["page", "blogpost", "unknown"])
 check("blank content type becomes unknown", typed.getCurrentContentTypeCounts().get("unknown"), 1)
@@ -478,6 +501,15 @@ check("empty app has no modules", emptyApp.enabledModuleCount, 0)
 check("empty app has no macros", emptyApp.enabledMacroCount, 0)
 ok("empty app has no footprint", !emptyApp.hasCurrentFootprint())
 ok("empty app has no persistence signals", !emptyApp.hasInventoryOnlyPersistenceSignals())
+for (String persistenceDescriptor : ["TemplateModuleDescriptor", "CustomContentModuleDescriptor"]) {
+    AppFootprint singleCapabilityApp = new AppFootprint()
+    singleCapabilityApp.modules.add(module(persistenceDescriptor, true))
+    singleCapabilityApp.finish()
+    ImpactAssessment singleCapabilityImpact = ImpactAnalyzer.assessConfluence(
+        singleCapabilityApp, true, true, Long.valueOf(100L), Long.valueOf(10L), false)
+    check("a standalone persistence capability needs review: " + persistenceDescriptor,
+        singleCapabilityImpact.level, "REVIEW_REQUIRED")
+}
 check("empty app has no diagnostics", emptyApp.diagnosticCount, 0)
 ok("empty app usage not partial", !emptyApp.currentUsagePartial)
 
@@ -656,6 +688,37 @@ check("failed Confluence denominator keeps known high evidence",
     denominatorFailureImpact.level, "HIGH")
 ok("failed Confluence denominator marks result partial", denominatorFailureImpact.partial)
 
+ImpactAssessment archiveMissingWithCurrentUsage = ImpactAnalyzer.assessConfluence(
+    app, true, false, Long.valueOf(100L), Long.valueOf(10L), false)
+check("missing archive scan does not erase measured current reach", archiveMissingWithCurrentUsage.level,
+    assessedApp.level)
+ok("missing archive scan marks measured current reach partial", archiveMissingWithCurrentUsage.partial)
+Map<String, Object> partialArchiveReport = partialApp.asMap(false, partialAppImpact, true)
+Map<String, Object> partialArchive = (Map<String, Object>) partialArchiveReport.get("archivedFootprint")
+check("enabled but incomplete archive scan stays partial in JSON", partialArchive.get("state"), Cfp.PARTIAL)
+check("partial archive report exposes its partial flag", partialArchive.get("partial"), Boolean.TRUE)
+
+List<ImpactDimension> sparseDimensions = new ArrayList<ImpactDimension>()
+sparseDimensions.add(null)
+sparseDimensions.add(new ImpactDimension("content", "Content", 25L, Long.valueOf(100L), false))
+sparseDimensions.add(new ImpactDimension("spaces", "Spaces", 1L, Long.valueOf(0L), false))
+ImpactAssessment sparseImpact = ImpactPolicy.assess(sparseDimensions, false)
+check("known reach still drives impact when another dimension has no population", sparseImpact.level, "HIGH")
+ok("positive reach with no population prevents a complete assessment", sparseImpact.partial)
+check("only measured reach contributes a ranking reason", sparseImpact.reasons, ["Content: 25 of 100 (25.00%)."])
+List<Map<String, Object>> sparseRows = (List<Map<String, Object>>) sparseImpact.asMap().get("dimensions")
+check("absent dimensions are omitted from the serialized assessment",
+    sparseRows.collect { Map<String, Object> row -> row.get("key") }, ["content", "spaces"])
+check("unavailable percentage is null rather than a measured zero", sparseRows.get(1).get("percent"), null)
+check("no dimensions and incomplete evidence still need review", ImpactPolicy.assess(null, true).level,
+    "REVIEW_REQUIRED")
+ImpactAssessment zeroUnavailable = ImpactPolicy.assess([
+    new ImpactDimension("spaces", "Spaces", 0L, Long.valueOf(0L), false)
+], false)
+ok("an unavailable dimension with no hits does not by itself mark impact partial", !zeroUnavailable.partial)
+ok("an app with no assessment is not a decommission candidate",
+    !ImpactPolicy.isDecommissionCandidate(Boolean.FALSE, null))
+
 /* ---- 10. B8 macro cross-check --------------------------------------------- */
 
 /* One enabled module classified as "Macros", two macros enumerated: the two
@@ -673,6 +736,20 @@ ok("cross-check names both sides",
     b8Mismatch.diagnostics.get(0).startsWith("macro cross-check: 1 enabled module(s) classified as \"Macros\", 2 macro(s) enumerated"))
 check("cross-check is counted", b8Mismatch.diagnosticCount, 1)
 ok("cross-check passes the html card gate", b8Mismatch.diagnosticCount > 0)
+
+AppFootprint filteredMismatch = new AppFootprint()
+filteredMismatch.modules.add(module("MacroModuleDescriptor", true))
+filteredMismatch.modules.add(module("MacroModuleDescriptor", true))
+filteredMismatch.modules.add(module("OtherMacroModuleDescriptor", false))
+filteredMismatch.modules.add(module("BlueprintModuleDescriptor", true))
+filteredMismatch.finish()
+check("cross-check counts both enabled macro modules sharing a descriptor class",
+    filteredMismatch.categoryCount("Macros"), 2)
+check("the mismatch is an observation, not a read error", filteredMismatch.observations,
+    filteredMismatch.diagnostics)
+check("exactly one observation is counted for the mismatch", filteredMismatch.observationCount, 1)
+ok("the cross-check lists the known enabled macro descriptor once and no other labels",
+    filteredMismatch.diagnostics.get(0).contains("Classified by descriptor class: MacroModuleDescriptor -"))
 
 /* Both sides agree and both are enabled-only: a disabled macro module plus a
  * disabled macro must not make the counts drift apart. */
@@ -732,6 +809,15 @@ check("lng number", PageExport.lng(accessors, "num"), 7L)
 check("lng numeric text", PageExport.lng(accessors, "numText"), 42L)
 check("lng junk is zero", PageExport.lng(accessors, "junk"), 0L)
 check("lng missing is zero", PageExport.lng(accessors, "nope"), 0L)
+check("absent numeric payload yields the same zero default", PageExport.lng(null, "num"), 0L)
+check("absent payload cannot enable a flag", PageExport.flag(null, "boolTrue"), false)
+check("absent payload has no nested object", PageExport.sub(null, "nested"), [:])
+check("absent payload has no rows", PageExport.rowsOf(null, "rows"), [])
+Map<String, Object> optionsWithoutNames = new LinkedHashMap<String, Object>()
+optionsWithoutNames.put(null, "unlabelled")
+optionsWithoutNames.put("siteTitle", "Documentation")
+check("only named options survive the payload map copy", PageExport.copyMap(optionsWithoutNames),
+    [siteTitle: "Documentation"])
 check("flag boolean", PageExport.flag(accessors, "boolTrue"), true)
 check("flag text", PageExport.flag(accessors, "boolText"), true)
 check("flag junk", PageExport.flag(accessors, "junk"), false)
@@ -751,6 +837,8 @@ AppFootprint noMacros = new AppFootprint()
 check("usageState dimension off", PageExport.usageState(noMacros, true, false), PageExport.NOT_APPLICABLE)
 check("usageState scan off", PageExport.usageState(noMacros, false, true), Cfp.DISABLED)
 check("usageState without macros is measured", PageExport.usageState(noMacros, true, true), Cfp.MEASURED)
+check("usageState preserves fully measured scans that actually queried macros",
+    PageExport.usageState(app, true, true), Cfp.MEASURED)
 
 AppFootprint mixedApp = new AppFootprint()
 MacroFootprint measuredMacro = new MacroFootprint()
@@ -796,6 +884,12 @@ check("headerIndex ignores case", PageExport.headerIndex(["<p>app key</p>"], Pag
 check("headerIndex missing is minus one", PageExport.headerIndex(["<p>App</p>"], PageExport.COL_DECISION), -1)
 check("errorDetail with message", PageExport.errorDetail(new IllegalStateException("boom")), "IllegalStateException: boom")
 check("errorDetail without message", PageExport.errorDetail(new RuntimeException()), "RuntimeException")
+check("errorDetail omits a whitespace-only message", PageExport.errorDetail(new RuntimeException(" \t ")),
+    "RuntimeException")
+check("an absent decision cell is empty", PageExport.isEmptyCell(null), true)
+check("an absent decision cell is not a generated placeholder", PageExport.isDecisionSeed(null), false)
+check("a paragraph start alone does not make a placeholder wrapper",
+    PageExport.isDecisionSeed("<p>" + PageExport.DECISION_SEED), false)
 check("decisionCell empty", PageExport.decisionCell(null), "<td><p>&#160;</p></td>")
 check("decisionCell is never escaped", PageExport.decisionCell("<p><strong>KEEP</strong></p>"),
     "<td><p><strong>KEEP</strong></p></td>")
@@ -1345,6 +1439,8 @@ check("the cap keeps the first words",
 
 check("no parent at all is fine", PageExport.parentProblem("", "", "Report"), "")
 check("null parent is fine", PageExport.parentProblem(null, null, "Report"), "")
+check("parent validation does not invent a self-parent conflict when the report title is absent",
+    PageExport.parentProblem(null, "Team Reports", null), "")
 check("only an id is fine", PageExport.parentProblem("12345", "", "Report"), "")
 check("only a title is fine", PageExport.parentProblem("", "Team Reports", "Report"), "")
 check("id and title together are refused",
@@ -1946,6 +2042,11 @@ Map<String, Object> pickerEmpty = SpaceCatalog.spaceList(pickerShape([], null), 
 check("an instance without a current space is a successful read", pickerEmpty.get("ok"), Boolean.TRUE)
 check("an instance without a current space lists nothing",
     ((List) pickerEmpty.get("spaces")).size(), 0)
+Map<String, Object> legacyPicker = SpaceCatalog.spaceList([:] as Map<String, Object>,
+    [truncated: Boolean.FALSE] as Map<String, Object>)
+check("a picker result with no failure can omit empty columns and rows lists", legacyPicker.get("ok"), Boolean.TRUE)
+check("omitted picker rows do not manufacture spaces", legacyPicker.get("spaces"), [])
+check("omitted picker rows do not report truncation", legacyPicker.get("truncated"), Boolean.FALSE)
 
 /* --- the source contract of the spaces branch ----------------------------- */
 
