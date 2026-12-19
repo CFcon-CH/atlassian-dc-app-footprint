@@ -483,7 +483,7 @@ ok("empty app usage not partial", !emptyApp.currentUsagePartial)
 
 /* ---- 10. instance-relative impact policy -------------------------------- */
 
-List<List<Object>> impactBoundaryCases = [
+List<? extends List<?>> impactBoundaryCases = [
     [0L, 10000L, "NO_DETECTABLE_FOOTPRINT", 0],
     [1L, 10000L, "LOW", 4],
     [499L, 10000L, "LOW", 4],
@@ -494,7 +494,7 @@ List<List<Object>> impactBoundaryCases = [
     [5000L, 10000L, "CRITICAL", 7],
     [25000L, 10000L, "CRITICAL", 7]
 ]
-for (List<Object> row : impactBoundaryCases) {
+for (List<?> row : impactBoundaryCases) {
     ImpactDimension dimension = new ImpactDimension(
         "currentContent", "Current content reach",
         (Long) row.get(0), (Long) row.get(1), false)
@@ -1504,7 +1504,7 @@ def controlApplied = { String wantId, boolean readOk, String gotId ->
     return (wantId == null || wantId.trim().isEmpty()) ? null : PageExport.PARENT_APPLIED_TRUE
 }
 
-List<List<Object>> parentCases = [
+List<? extends List<?>> parentCases = [
     /* requested, current parent, read-back answered, actual parent, decision, verdict */
     ["555", "999", Boolean.TRUE,  "555", PageExport.MOVE_REQUESTED,     PageExport.PARENT_APPLIED_TRUE],
     ["555", "999", Boolean.TRUE,  "999", PageExport.MOVE_REQUESTED,     PageExport.PARENT_APPLIED_FALSE],
@@ -1519,7 +1519,7 @@ List<List<Object>> parentCases = [
 int parentMoveDiffs = 0
 int parentControlClaims = 0
 
-parentCases.each { List<Object> row ->
+for (List<?> row : parentCases) {
     String requested = (String) row[0]
     String current = (String) row[1]
     boolean readBackOk = Boolean.TRUE.equals(row[2])
@@ -1733,7 +1733,7 @@ def pickerShape = { List<String> missing, String failure ->
     return shape
 }
 
-def pickerFound = { List<Map<String, String>> rows, boolean truncated, String failure ->
+def pickerFound = { List<? extends Map<String, String>> rows, boolean truncated, String failure ->
     Map<String, Object> found = new LinkedHashMap<String, Object>()
     found.put("rows", rows)
     found.put("truncated", Boolean.valueOf(truncated))
