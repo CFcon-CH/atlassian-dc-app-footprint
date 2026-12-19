@@ -8,13 +8,6 @@
 #   python3 tools/groovy-stc-ratchet.py shrink < <current keys>
 # groovy=3.0.21
 # java=17
-confluence/confluenceDCappFootprint.groovy	[Static type checking] - Cannot find matching method I18NBean#getText(java.lang.String). Please check if the declared type is correct and if the method exists.
-confluence/confluenceDCappFootprint.groovy	[Static type checking] - Cannot find matching method MacroMetadata#getMacroName(). Please check if the declared type is correct and if the method exists.
-confluence/confluenceDCappFootprint.groovy	[Static type checking] - Cannot find matching method ModuleDescriptor#getKey(). Please check if the declared type is correct and if the method exists.
-confluence/confluenceDCappFootprint.groovy	[Static type checking] - Cannot find matching method ModuleDescriptor#getName(). Please check if the declared type is correct and if the method exists.
-confluence/confluenceDCappFootprint.groovy	[Static type checking] - Cannot find matching method Plugin#getI18nNameKey(). Please check if the declared type is correct and if the method exists.
-confluence/confluenceDCappFootprint.groovy	[Static type checking] - Cannot find matching method Plugin#getKey(). Please check if the declared type is correct and if the method exists.
-confluence/confluenceDCappFootprint.groovy	[Static type checking] - Cannot find matching method Plugin#getName(). Please check if the declared type is correct and if the method exists.
 confluence/tests/confluenceDCappFootprint.tests.groovy	[Static type checking] - Cannot call closure that accepts [java.util.List <Map>, boolean, java.lang.String] with [java.util.List <java.util.LinkedHashMap>, boolean, <unknown parameter type>]
 confluence/tests/confluenceDCappFootprint.tests.groovy	[Static type checking] - Cannot call closure that accepts [java.util.List <Map>, boolean, java.lang.String] with [java.util.List <java.util.LinkedHashMap>, boolean, <unknown parameter type>]
 confluence/tests/confluenceDCappFootprint.tests.groovy	[Static type checking] - Cannot call closure that accepts [java.util.List <Map>, boolean, java.lang.String] with [java.util.List <java.util.LinkedHashMap>, boolean, <unknown parameter type>]

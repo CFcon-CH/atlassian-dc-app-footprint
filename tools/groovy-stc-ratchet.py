@@ -31,7 +31,7 @@ Every command reads standard input and takes no file argument:
   shrink                 current keys in; drops fixed keys from the baseline,
                          which never grows
   scope                  'git diff -U0' in; fails on Groovy changes outside the
-                         units
+                         units (run in the checkout of the diff's new side)
 """
 
 from argparse import ArgumentParser
@@ -39,6 +39,7 @@ from collections import Counter
 from pathlib import Path
 import re
 from runpy import run_path
+import subprocess
 import sys
 
 # The first file of a product unit is cut; every other file is compiled whole.
@@ -52,6 +53,7 @@ TOOL_UNITS = {
     "typechecked-config": (Path("tools/typechecked-config.groovy"),),
 }
 UNITS = {**PRODUCT_UNITS, **TOOL_UNITS}
+PARTIAL_UNITS = {paths[0].as_posix(): unit for unit, paths in PRODUCT_UNITS.items()}
 PROBE = "probe"
 # Positions whose stock Groovy 3 keys collide: (3, 47) and (5, 47) both give
 # 1 << 63, (8, 45) and (16, 44) both give 0. Stock @TypeChecked reports two errors.
@@ -205,6 +207,10 @@ def shrink(current_text):
     return sum(baseline.values()) - sum(kept.values())
 
 
+def file_states(original, compiled):
+    return [bool(kept.strip()) if line.strip() else None for line, kept in zip(original, compiled)]
+
+
 def line_states():
     """Return, for each file of a unit, whether each of its lines is type-checked.
 
@@ -214,8 +220,7 @@ def line_states():
     for unit in UNITS:
         for path, compiled in unit_files(unit):
             original = path.read_text(encoding="utf-8").splitlines()
-            states[path.as_posix()] = [bool(kept.strip()) if line.strip() else None
-                                       for line, kept in zip(original, compiled)]
+            states[path.as_posix()] = file_states(original, compiled)
     return states
 
 
@@ -224,27 +229,33 @@ def line_outside(states, number):
     return not states or not 0 < number <= len(states) or states[number - 1] is False
 
 
-def gap_outside(states, gap):
-    """Whether lines deleted after line gap (0 for the top) lay outside the units.
-
-    Blank lines are skipped: the deleted lines lay in the scope only if the nearest
-    other lines on both sides do, as a unit's ranges are contiguous. Past either end
-    of a file is in the scope only for a file compiled whole: a cut never reaches
-    the ends of its endpoint.
-    """
-    if not states:
-        return True
-    whole = False not in states
-    above = next((state for state in reversed(states[:gap]) if state is not None), whole)
-    below = next((state for state in states[gap:] if state is not None), whole)
-    return above is False or below is False
+def removed_outside(change, checked):
+    """Classify deletions against the preimage, not the neighbors of the new gap."""
+    if change.kind == "copied" or not change.removed:
+        return []
+    unit = PARTIAL_UNITS.get(change.old)
+    if unit is None:
+        return [] if change.old in checked else sorted(change.removed)
+    # The ordinary Git diff's index line names a blob in this checkout's object
+    # store. This also works with CI's shallow checkout and needs no second tree.
+    if not change.old_blob:
+        raise RatchetError(f"diff: missing old blob ID for {change.old}")
+    blob = subprocess.run(["git", "cat-file", "blob", change.old_blob], capture_output=True, check=False)
+    if blob.returncode:
+        raise RatchetError(f"diff: cannot read old blob {change.old_blob} for {change.old}")
+    lines = blob.stdout.decode("utf-8").splitlines()
+    if max(change.removed) > len(lines) or min(change.removed) < 1:
+        raise RatchetError(f"diff: removed lines out of range for {change.old}")
+    states = file_states(lines, cut_lines(unit, lines))
+    return sorted(number for number in change.removed if line_outside(states, number))
 
 
 # Git's C-quoting of a path: these escapes, three-digit octal bytes, plain characters.
 QUOTE_ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
 HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+INDEX = re.compile(r"index ([0-9a-f]{4,64})\.\.[0-9a-f]{4,64}(?: [0-7]{6})?")
 # Extended header lines that name no path and change no Groovy line.
-NEUTRAL_HEADERS = ("index ", "old mode ", "new mode ", "new file mode ",
+NEUTRAL_HEADERS = ("old mode ", "new mode ", "new file mode ",
                    "similarity index ", "dissimilarity index ")
 OUTSIDE = "outside the static type check scope; it cannot be type-checked in CI (see CONTRIBUTING.md)"
 
@@ -301,17 +312,12 @@ def same_sides(names):
 
 class FileChange:
     """One file of a diff: its paths (None for a side that does not exist), its kind,
-    its changed lines on the new side and the new lines its pure deletions follow."""
+    and its removed and added line numbers in their respective versions."""
 
     def __init__(self, names):
         self.old = self.new = same_sides(names)
-        self.kind, self.lines, self.gaps, self.in_headers = "changed", set(), set(), True
-
-    def touch(self, start, count):
-        if count:
-            self.lines.update(range(start, start + count))
-        else:
-            self.gaps.add(start)
+        self.kind, self.removed, self.added, self.in_headers = "changed", set(), set(), True
+        self.old_blob = None
 
     def header(self, line):
         """Apply one extended header line."""
@@ -330,6 +336,8 @@ class FileChange:
             self.new = None
         elif line.startswith("Binary files ") and line.endswith(" differ"):
             self.kind = "binary"
+        elif index := INDEX.fullmatch(line):
+            self.old_blob = index[1]
         elif not line.startswith(NEUTRAL_HEADERS):
             raise RatchetError(f"diff: unexpected line {line!r}")
 
@@ -374,8 +382,9 @@ def file_line(changes, left, line):
     elif hunk:
         change.in_headers = False
         left[:] = [int(hunk[2] or 1), int(hunk[4] or 1)]
-        if change.new is not None:
-            change.touch(int(hunk[3]), left[1])
+        for numbers, start, count in ((change.removed, int(hunk[1]), left[0]),
+                                      (change.added, int(hunk[3]), left[1])):
+            numbers.update(range(start, start + count))
     elif line.startswith("\\ ") and not change.in_headers:
         return
     elif change.in_headers and not line.startswith("@@"):
@@ -428,14 +437,16 @@ def scope(diff, out):
         if change.new is None:
             continue
         states, path = units.get(change.new), escape(change.new, True)
-        lines = sorted(number for number in change.lines if line_outside(states, number))
-        gaps = sorted(gap for gap in change.gaps if gap_outside(states, gap))
-        total += len(change.lines) + len(change.gaps)
-        outside += len(lines) + len(gaps)
+        lines = sorted(number for number in change.added if line_outside(states, number))
+        removed = removed_outside(change, units)
+        total += len(change.added) + (len(change.removed) if change.kind != "copied" else 0)
+        outside += len(lines) + len(removed)
         for first, last in runs(lines):
             out.write(f"::error file={path},line={first},endLine={last}::{escape(f'Groovy change {OUTSIDE}')}\n")
-        for gap in gaps:
-            out.write(f"::error file={path},line={max(gap, 1)}::{escape(f'Groovy deletion {OUTSIDE}')}\n")
+        for first, last in runs(removed):
+            location = f"old line {first}" if first == last else f"old lines {first}–{last}"
+            old_path = escape(change.old, True)
+            out.write(f"::error file={old_path}::{escape(f'Groovy deletion ({location}) {OUTSIDE}')}\n")
     out.write(f"Groovy scope: {total} changed line(s) or deletion(s), {outside} outside the type-checked units; "
               f"{files} file(s) deleted, moved or binary outside them\n")
     return 1 if outside or files else 0
