@@ -1160,6 +1160,27 @@ ImpactAssessment budgetedArchiveImpact = ImpactAnalyzer.assessJira(
 check("incomplete Jira archive partition requires review",
     budgetedArchiveImpact.level, "REVIEW_REQUIRED")
 
+// Active issue reach can be the strongest signal without counting archived issues.
+WorkflowReference countedReach = new WorkflowReference(name: "Issue reach", references: 1,
+    reachState: Fp.MEASURED, reachPartitionState: Fp.MEASURED)
+countedReach.projectKeys.addAll(["ACTIVE", "ACTIVE_UNCOUNTED", "ARCHIVED"])
+countedReach.activeProjectKeys.addAll(["ACTIVE", "ACTIVE_UNCOUNTED"])
+countedReach.archivedProjectKeys.add("ARCHIVED")
+AppFootprint countedReachApp = new AppFootprint()
+countedReachApp.workflowReferences.add(countedReach)
+countedReachApp.finish([ACTIVE: 60L], [ARCHIVED: 700L])
+ImpactAssessment countedIssueImpact = ImpactAnalyzer.assessJira(
+    countedReachApp, true, true, true, 100L, 1000L, 1000L, 1000L, false)
+ImpactDimension countedIssues = countedIssueImpact.dimensions.find { ImpactDimension d -> d.key == "impactedIssues" }
+check("impact counts active issues without including archived issues", countedIssues?.numerator, 60L)
+check("impact uses the active issue population for its denominator", countedIssues?.denominator, 100L)
+check("the known active issue reach can independently drive critical impact", countedIssueImpact.level, "CRITICAL")
+ok("missing counts for one active project mark issue reach as a lower bound", countedIssues?.partial == true)
+ImpactAssessment withoutIssueCounts = ImpactAnalyzer.assessJira(
+    countedReachApp, false, true, true, null, 1000L, 1000L, 1000L, false)
+ok("turning off counts omits issue reach rather than publishing a zero",
+    !withoutIssueCounts.dimensions.any { ImpactDimension d -> d.key == "impactedIssues" })
+
 File endpointSource = new File("jira/jiraDCappFootprint.groovy")
 if (!endpointSource.isFile()) {
     endpointSource = new File("../jiraDCappFootprint.groovy")
