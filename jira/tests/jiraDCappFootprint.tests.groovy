@@ -254,6 +254,50 @@ class JiraDecisionCarryOverCases {
 
 JiraDecisionCarryOverCases.run(check, ok)
 
+/* ---- Published reports tolerate sparse and older JSON fields -------------- */
+class JiraSparseExportCases {
+    static void run(Closure check, Closure ok) {
+        String withoutApps = PageExport.render([instance: [title: "  "], options: "old format"],
+            new DecisionRead(), Locale.US).storage
+        ok.call("a blank instance title uses the display placeholder, not an empty cell",
+            withoutApps.contains(row("Instance", "\u2014")))
+        ok.call("missing options leave archived association figures out of the report",
+            !withoutApps.contains("Issue Associations - Active / Archived"))
+        DecisionRead emptyRead = PageExport.parseDecisions(withoutApps)
+        check.call("a sparse report still produces a readable, empty decision table", emptyRead.decisions, [:])
+        ok.call("that empty decision table is conclusive", emptyRead.isWriteAllowed())
+
+        Map<String, Object> legacy = [pluginKey: "example.legacy", displayName: " \t ",
+            enabled: " TrUe ", systemProvided: "false", detected: true, issueSplitState: "notApplicable",
+            categories: ["Workflow": 2, " ": 99], moduleTypes: ["Unknown count": "omitted"]]
+        Map<String, Object> disabled = [pluginKey: "example.disabled", enabled: "no", detected: true,
+            categories: ["Workflow": 3]]
+        Map<String, Object> options = [includeArchived: " TRUE ", includeReach: "false"]
+        String storage = PageExport.render([apps: [null, "ignored record", legacy, disabled], options: options],
+            new DecisionRead(), Locale.US).storage
+        ok.call("mixed app arrays still render the valid app with its key as fallback name",
+            storage.contains("<td><p>example.legacy</p></td><td><p>example.legacy</p></td>"))
+        ok.call("boolean strings preserve enabled and disabled statuses without adding false annotations",
+            storage.contains("<td><p>Enabled</p></td><td><p>\u2014</p></td>") &&
+            storage.contains("<td><p>Disabled</p></td><td><p>\u2014</p></td>"))
+        ok.call("legacy archived toggle enables the split and unavailable associations do not become zero",
+            storage.contains("<th><p>Issue Associations - Active / Archived</p></th>") &&
+            storage.contains("<td><p>\u2014 / \u2014</p></td>"))
+        ok.call("folded module counts sum known categories and omit whitespace-only names",
+            storage.contains(row("Workflow", "5")) && !storage.contains(row(" ", "99")))
+        ok.call("an older non-numeric module count renders as zero", storage.contains(row("Unknown count", "0")))
+        ok.call("only map-shaped app records reach the published report", !storage.contains("ignored record"))
+        check.call("default decisions in the recovered app rows are not administrator decisions",
+            PageExport.parseDecisions(storage).decisions, [:])
+    }
+
+    private static String row(String label, String value) {
+        return "<tr><td><p>" + label + "</p></td><td><p>" + value + "</p></td></tr>"
+    }
+}
+
+JiraSparseExportCases.run(check, ok)
+
 /* ---- 2. number formatting ------------------------------------------------ */
 
 check("number null", Fp.number(null, Locale.GERMANY), Fp.NA)
