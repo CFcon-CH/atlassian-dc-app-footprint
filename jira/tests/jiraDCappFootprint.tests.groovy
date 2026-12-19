@@ -101,6 +101,13 @@ class JiraPresentationCases {
         ok.call("a short type table displays every row with no category table",
             small.contains("<td><p>Only type</p></td><td><p>1</p></td>") && !small.contains("<th><p>Module Category</p></th>"))
         check.call("no module counts means no landscape section", PageExport.renderModules([[:]], Locale.ROOT), "")
+
+        Map<String, Object> importedCounts = [moduleTypes: ['   ': 900, 'Unavailable': 'not counted']]
+        String imported = PageExport.renderModules([importedCounts], Locale.ROOT)
+        check.call("blank type names do not create a landscape row",
+            imported.substring(imported.indexOf("<th><p>Module Type</p></th>")).count("<tr>"), 1)
+        ok.call("a non-numeric type count does not abort the report",
+            imported.contains("<td><p>Unavailable</p></td><td><p>0</p></td>"))
     }
 }
 
@@ -184,6 +191,18 @@ class JiraDecisionReadCases {
 }
 
 JiraDecisionReadCases.run(check, ok)
+
+// An untouched placeholder is ignored, but changing only its colour is a decision.
+String editorSeed = PageExport.DECISION_SEED.replace('><ac:parameter', '>\n<ac:parameter')
+String editedSeed = editorSeed.replace('>Grey<', '>Green<')
+String seedTable = '<p>cfcon-app-footprint-export/1</p><table><tbody>' +
+    '<tr><th>App Key</th><th>Decision</th></tr>' +
+    '<tr><td>example.untouched</td><td>' + editorSeed + '</td></tr>' +
+    '<tr><td>example.edited</td><td>' + editedSeed + '</td></tr></tbody></table>'
+DecisionRead seedRead = PageExport.parseDecisions(seedTable)
+check('editor whitespace does not turn the placeholder into a decision', seedRead.outcome, DecisionRead.PARSED)
+check('changing only the placeholder colour retains the original editor markup',
+    seedRead.decisions, ['example.edited': editedSeed])
 
 /* Check that the published storage is itself a usable source for the next export. */
 class JiraDecisionCarryOverCases {
