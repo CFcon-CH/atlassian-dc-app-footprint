@@ -697,6 +697,10 @@ Map<String, Integer> mergedTokens = Fp.mergeTokens([
 check("merge sums", mergedTokens.get("alpha.token"), 5)
 check("merge keeps", mergedTokens.get("gamma.token"), 5)
 check("merge size", mergedTokens.size(), 3)
+check("a descriptor with no indexable tokens produces no search candidates",
+    Fp.blob(Fp.tokenize("<x>?</x>")), "")
+check("the empty candidate index does not block a short literal from the full scan",
+    Fp.countIn([:], "", "<x>?</x>", "?"), 1)
 
 /* ---- scanner boundaries: unavailable snapshots and absent candidates ------ */
 
@@ -2609,6 +2613,9 @@ check("an absent implementation index can still leave factory-class ownership ev
     factoryFallback.ownerPluginKey, "com.example.other")
 check("a stale owner prefix cannot be stripped from an unrelated module key",
     Fp.moduleKeyOf("com.example.otherpost-function", "com.example.app"), null)
+check("an installed parent key cannot steal a module from a longer match seen first",
+    Fp.fullModuleOwner("com.example.app.procondition", ["com.example.app.pro", "com.example.app"]),
+    "com.example.app.pro")
 
 /* ---- naming the module behind an entry ----------------------------------- */
 
@@ -3422,6 +3429,30 @@ scan([factoryApp], factoryReads, [factoryPosition],
     ["com.atlassian.jira.plugin.workflow.WorkflowPluginConditionFactory": "com.acme.factory"])
 t("the factory fallback still attributes", { factoryPosition.ownerPluginKey }, "com.acme.factory")
 
+({ ->
+    String factoryClass = "com.atlassian.jira.plugin.workflow.WorkflowPluginConditionFactory"
+    AppFootprint indexedFactory = newApp("com.acme.indexed-factory")
+    AppFootprint unreadPlugin = newApp("com.acme.unread")
+    WorkflowExtension contestedFactory = new WorkflowExtension(kind: Fp.KIND_CONDITION, className: factoryClass)
+    scan([indexedFactory, unreadPlugin], [], [contestedFactory],
+        [(factoryClass): indexedFactory.pluginKey], new HashSet<String>([unreadPlugin.pluginKey]))
+    check.call("an unread module catalog can contest a factory-only owner",
+        contestedFactory.openReason, Fp.OPEN_CLASS_CATALOG_INCOMPLETE)
+    check.call("the factory fallback and unread catalog are both reported as possible owners",
+        contestedFactory.openCandidates, [indexedFactory.pluginKey, unreadPlugin.pluginKey])
+
+    List<WorkflowModuleRead> frameworkReads = []
+    AppFootprint frameworkPlugin = newApp("com.acme.framework")
+    register(frameworkPlugin, frameworkReads, "legacy-condition", Boolean.TRUE, String)
+    register(frameworkPlugin, frameworkReads, "other-legacy-condition", Boolean.TRUE, groovy.lang.Closure)
+    List<WorkflowExtension> frameworkPositions = [classOnly(String), classOnly(groovy.lang.Closure)]
+    scan([frameworkPlugin], frameworkReads, frameworkPositions)
+    check.call("Java and Groovy framework classes cannot prove a workflow owner",
+        frameworkPositions.collect { WorkflowExtension position -> position.openReason },
+        [Fp.OPEN_NOT_PROVEN, Fp.OPEN_NOT_PROVEN])
+    check.call("framework class reads do not inflate app usage", frameworkPlugin.extensionPointCount, 0)
+}).call()
+
 List namedReads = []
 AppFootprint namedApp = newApp("com.acme.named")
 register(namedApp, namedReads, "prefix-com.acme.canned.DisabledThing", Boolean.FALSE)
@@ -3937,6 +3968,14 @@ WorkflowExtension conditionEntry = new WorkflowExtension(kind: Fp.KIND_CONDITION
 Fp.markOrdering([conditionEntry])
 t("the question does not arise for a condition", { statusOf(conditionEntry) }, "NOT_APPLICABLE")
 
+({ ->
+    List<WorkflowExtension> noExtensions = Fp.walkWorkflow(null,
+        new FakeWorkflowDescriptor(steps: [new FakeStep(identifier: 1, label: "Open")]), new ArrayList<String>())
+    Fp.markOrdering(noExtensions)
+    check.call("walking and ordering a workflow without extensions does not create a synthetic position",
+        noExtensions, [])
+}).call()
+
 ok("red before green: the old rule claims a dependency from an unknown owner", {
     List<WorkflowExtension> chain = chainOf(["com.acme.app", null])
     String otherOwner = chain[1].ownerPluginKey
@@ -3973,6 +4012,11 @@ check("workflow summary counts one workflow for several extension points",
     mixedWorkflowReport.get("extensionWorkflows"), 1)
 check("workflow summary counts distinct transitions, not individual extension points",
     mixedWorkflowReport.get("extensionTransitions"), 2)
+mixedWorkflowApp.workflowExtensions.add(new WorkflowExtension(kind: Fp.KIND_VALIDATOR,
+    workflowName: "WF", scope: "Transition", transitionId: 3))
+mixedWorkflowApp.finish()
+check("distinct transition IDs in the same scope remain distinct in the report",
+    ((Map<String, Object>) mixedWorkflowApp.asMap(false).get("footprint")).get("extensionTransitions"), 3)
 
 ok("the summary carries the open ordering count",
     endpointText.contains('orderingUnknown: totalOrderingUnknown,'))
