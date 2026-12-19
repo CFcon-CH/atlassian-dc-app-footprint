@@ -100,6 +100,11 @@ class JiraPresentationCases {
         String small = PageExport.renderModules([oneType], Locale.ROOT)
         ok.call("a short type table displays every row with no category table",
             small.contains("<td><p>Only type</p></td><td><p>1</p></td>") && !small.contains("<th><p>Module Category</p></th>"))
+        Map<String, Object> categoryOnly = [categories: ["Workflow": 3]]
+        String foldedOnly = PageExport.renderModules([categoryOnly], Locale.ROOT)
+        ok.call("a category-only payload publishes the count without an empty module-type table",
+            foldedOnly.contains("<td><p>Workflow</p></td><td><p>3</p></td>") &&
+            !foldedOnly.contains("<th><p>Module Type</p></th>"))
         check.call("no module counts means no landscape section", PageExport.renderModules([[:]], Locale.ROOT), "")
 
         Map<String, Object> importedCounts = [moduleTypes: ['   ': 900, 'Unavailable': 'not counted']]
@@ -150,6 +155,7 @@ class JiraDecisionReadCases {
         String note = '<p><strong>KEEP</strong> &amp; revisit</p>'
         String macro = '<ac:structured-macro ac:name="status"><ac:parameter ac:name="title">Review</ac:parameter></ac:structured-macro>'
         String seed = '<p>' + PageExport.DECISION_SEED.replace(' ac:name="status"', ' ac:macro-id="sample" ac:name="status"') + '</p>'
+        String appended = '<p><strong>KEEP</strong></p>' + macro
         String ordinary = row(note, 'example.one')
         String orphan = row(macro, 'example.&lt;orphan&gt;')
         String ignored = table('<tr><th>App Key</th><th>Notes</th></tr><tr><td>irrelevant</td><td>Ignore</td></tr>')
@@ -162,6 +168,9 @@ class JiraDecisionReadCases {
         check.call('both tables retain just the usable original decision markup',
             parsed.decisions, ['example.one': note, 'example.<orphan>': macro])
         check.call('decision count is reported without exposing the notes', parsed.asMap().get('decisions'), 2)
+        DecisionRead thenMacro = PageExport.parseDecisions(PAGE + table(HEADER + row(appended, 'example.multi-block')))
+        check.call('a paragraph followed by a status macro is kept as one decision',
+            thenMacro.decisions, ['example.multi-block': appended])
 
         expectFailure(check, ok, 'empty body', null, 'empty body')
         expectFailure(check, ok, 'whitespace body', '  \n ', 'empty body')
@@ -301,6 +310,7 @@ JiraSparseExportCases.run(check, ok)
 /* ---- 2. number formatting ------------------------------------------------ */
 
 check("number null", Fp.number(null, Locale.GERMANY), Fp.NA)
+check("an absent formatting locale uses English thousands separators", Fp.number(1234567L, null), "1,234,567")
 check("number de", Fp.number(1234567L, Locale.GERMANY), "1.234.567")
 check("number en", Fp.number(1234567L, Locale.ENGLISH), "1,234,567")
 check("number int", Fp.number(0, Locale.ENGLISH), "0")
@@ -465,6 +475,7 @@ check("tokenSafe empty", Fp.tokenSafe(""), false)
 ok("null custom-field value is absent", !Fp.hasValue(null))
 ok("empty custom-field string is absent", !Fp.hasValue(""))
 ok("empty custom-field collection is absent", !Fp.hasValue(Collections.emptyList()))
+ok("a multi-select field with a stored entry counts even when its value is false", Fp.hasValue([false]))
 ok("a custom-field map needs an entry", !Fp.hasValue(Collections.emptyMap()))
 ok("a custom-field map with an entry is present", Fp.hasValue([selected: false]))
 ok("an empty primitive array is absent", !Fp.hasValue(new int[0]))
@@ -1222,6 +1233,17 @@ class JiraSparseImpactCases {
             archiveGap.partial && !archiveGap.dimensions.find { ImpactDimension d -> d.key == "impactedProjects" }.partial)
         ImpactDimension issueReach = archiveGap.dimensions.find { ImpactDimension d -> d.key == "impactedIssues" }
         check.call("the missing active issue count is unavailable, not zero percent", issueReach.asMap().get("percent"), null)
+
+        CustomFieldFootprint historyOnly = new CustomFieldFootprint(name: "Historical field",
+            issuesWithValueState: Fp.MEASURED, issuesWithValue: 4L,
+            issueSplitState: Fp.MEASURED, activeIssuesWithValue: 0L, archivedIssuesWithValue: 4L)
+        AppFootprint archivedUsage = new AppFootprint()
+        archivedUsage.customFields.add(historyOnly)
+        archivedUsage.finish()
+        ok.call("archived field associations are evidence even when no archived project reach was measured",
+            archivedUsage.hasArchivedEvidence() && archivedUsage.archivedImpactedProjectKeys.isEmpty())
+        check.call("archive-only association evidence contributes no active issues",
+            [archivedUsage.activeIssueFieldAssociations, archivedUsage.archivedIssueFieldAssociations], [0L, 4L])
     }
 }
 
@@ -2636,6 +2658,10 @@ check("a flat token identifies nothing and is dropped, whatever its length",
     Fp.identityArgs(new FakeArgs(args: ["a": "short", "b": "TESTPROJ", "c": "",
                                         "d": "jira-administrators"])),
     [])
+check("repeated descriptor metadata is one candidate and an omitted value contributes no evidence",
+    Fp.identityArgs(new FakeArgs(args: [primary: " com.acme.workflow.Handler ",
+        duplicate: "com.acme.workflow.Handler", omitted: null, alternative: "com.acme.workflow.Backup"])),
+    ["com.acme.workflow.Backup", "com.acme.workflow.Handler"])
 
 /* ambiguity must produce silence, not a guess */
 WorkflowExtension ambiguous = new WorkflowExtension(kind: Fp.KIND_CONDITION)
