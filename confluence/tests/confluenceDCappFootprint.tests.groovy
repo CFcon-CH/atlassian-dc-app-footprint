@@ -1171,6 +1171,38 @@ ExportOutcome stateless = PageExport.render(statelessPayload, new DecisionRead()
 ok("a missing state falls back to n/m",
     rowFor(stateless.storage, "com.vendor.measured").contains("<p>n/m</p>"))
 
+/* Generated notes count only read errors; an administrative decision stays untouched. */
+class ConfluenceExportNotesCases {
+    static void run(Closure check, Closure ok) {
+        String appKey = 'example.observed'
+        String decision = '<p><em>Review with the space owner</em></p>'
+        DecisionRead previous = new DecisionRead()
+        previous.decisions.put(appKey, decision)
+        Map<String, Object> app = [pluginKey: appKey, enabled: true, systemProvided: true,
+                                   diagnostics: 5, observations: 2]
+        Map<String, Object> unkeyed = [displayName: 'Omit this unkeyed entry', diagnostics: 1]
+        Map<String, Object> payload = [apps: [app, unkeyed]]
+        ExportOutcome exported = PageExport.render(payload, previous, Locale.US)
+        ok.call('enabled status, calculated notes and manual decision remain separate cells',
+            exported.storage.contains('<td><p>Enabled</p></td>' +
+                '<td><p>System provided, Suppressed read errors 3, Observations 2</p></td>' +
+                '<td>' + decision + '</td>'))
+        ok.call('an app without a key is omitted', !exported.storage.contains('Omit this unkeyed entry'))
+        check.call('generated notes do not become administrative decisions on readback',
+            PageExport.parseDecisions(exported.storage).decisions, previous.decisions)
+
+        app.put('enabled', false)
+        app.put('systemProvided', false)
+        app.put('diagnostics', 2)
+        String observationsOnly = PageExport.render(payload, previous, Locale.US).storage
+        ok.call('observations alone do not produce a read-error note or hide disabled status',
+            observationsOnly.contains('<td><p>Disabled</p></td><td><p>Observations 2</p></td>' +
+                '<td>' + decision + '</td>'))
+    }
+}
+
+ConfluenceExportNotesCases.run(check, ok)
+
 /* round trip: a freshly generated page re-reads as PARSED with zero decisions */
 DecisionRead freshRead = PageExport.parseDecisions(fresh.storage)
 check("a generated page re-reads as PARSED", freshRead.outcome, DecisionRead.PARSED)
