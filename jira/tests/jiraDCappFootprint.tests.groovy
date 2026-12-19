@@ -35,6 +35,58 @@ check("html all", Fp.html("<a href=\"x\">&'</a>"),
 check("html ampersand first", Fp.html("&lt;"), "&amp;lt;")
 check("html number", Fp.html(42), "42")
 
+/* ---- Decision read-back from Confluence storage ---------------------------- */
+
+class JiraDecisionReadCases {
+    private static final String PAGE = "<p>cfcon-app-footprint-export/1</p>"
+    private static final String HEADER = "<tr><th>Notes</th><th><p>dEcIsIoN</p></th><th><span>app&nbsp;key</span></th></tr>"
+
+    static void run(Closure check, Closure ok) {
+        String note = '<p><strong>KEEP</strong> &amp; revisit</p>'
+        String macro = '<ac:structured-macro ac:name="status"><ac:parameter ac:name="title">Review</ac:parameter></ac:structured-macro>'
+        String seed = '<p>' + PageExport.DECISION_SEED.replace(' ac:name="status"', ' ac:macro-id="sample" ac:name="status"') + '</p>'
+        String ordinary = row(note, 'example.one')
+        String orphan = row(macro, 'example.&lt;orphan&gt;')
+        String ignored = table('<tr><th>App Key</th><th>Notes</th></tr><tr><td>irrelevant</td><td>Ignore</td></tr>')
+        DecisionRead parsed = PageExport.parseDecisions(PAGE + table('') + ignored + table(HEADER + ordinary +
+            '<tr></tr>' + row('<p>&#160;<br/></p>', 'example.blank') + row(seed, 'example.seed') +
+            row('<p>unowned</p>', '&nbsp;') + '<tr><td>Placeholder</td><td/><td>example.empty</td></tr>') +
+            table('<tr><th>App Key</th><th>Decision</th></tr><tr><td>example.&lt;orphan&gt;</td><td>' + macro + '</td></tr>'))
+        check.call('decision reader accepts named columns in either order', parsed.outcome, DecisionRead.PARSED)
+        ok.call('a complete read allows writing', parsed.isWriteAllowed())
+        check.call('both tables retain just the usable original decision markup',
+            parsed.decisions, ['example.one': note, 'example.<orphan>': macro])
+        check.call('decision count is reported without exposing the notes', parsed.asMap().get('decisions'), 2)
+
+        expectFailure(check, ok, 'empty body', null, 'empty body')
+        expectFailure(check, ok, 'whitespace body', '  \n ', 'empty body')
+        expectFailure(check, ok, 'foreign page with a plausible table', table(HEADER + ordinary), 'does not carry the export marker')
+        expectFailure(check, ok, 'only unrelated tables', PAGE + ignored, 'No table with the columns')
+        expectFailure(check, ok, 'short row after a good row', PAGE + table(HEADER + ordinary + '<tr><td>changed</td></tr>'),
+            '2 of a decision table carries 1 cell(s) where 3 are needed')
+        expectFailure(check, ok, 'duplicate between tables', PAGE + table(HEADER + ordinary + orphan) + table(HEADER + ordinary),
+            'example.one" carries more than one decision')
+    }
+
+    private static String row(String decision, String key) {
+        return '<tr><td>Notes</td><td>' + decision + '</td><td>' + key + '</td></tr>'
+    }
+
+    private static String table(String rows) {
+        return '<table><tbody>' + rows + '</tbody></table>'
+    }
+
+    private static void expectFailure(Closure check, Closure ok, String scenario, String body, String detail) {
+        DecisionRead failed = PageExport.parseDecisions(body)
+        check.call(scenario + ' fails the read', failed.outcome, DecisionRead.FAILED)
+        ok.call(scenario + ' refuses to write', !failed.isWriteAllowed())
+        check.call(scenario + ' leaves no partial decisions', failed.decisions, [:])
+        ok.call(scenario + ' explains the reason', failed.reason != null && failed.reason.contains(detail))
+    }
+}
+
+JiraDecisionReadCases.run(check, ok)
+
 /* ---- 2. number formatting ------------------------------------------------ */
 
 check("number null", Fp.number(null, Locale.GERMANY), Fp.NA)
