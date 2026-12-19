@@ -166,11 +166,12 @@ the move itself, the permission gate and both HTTP entry points. Test against a 
 instance before trusting a change to any of those. The same goes for what a real disabled module
 answers: the fakes answer as the bytecode of jira-core 10.3.19 and 11.3.8 says it does.
 
-For the workflow walk specifically, the offline suite drives the descriptor fallback, not
-`JiraWorkflow.getAllActions()`, so the scope labels `Initial`, `Global` and `Common` come
-from a real instance or from nowhere. Two areas are outside the walk altogether and are not
-tested because they are not built: workflow registers and trigger functions, whose
-descriptor form has not been verified.
+For the workflow walk, the offline suite uses a fake of `JiraWorkflow.getAllActions()`
+to check the report labels `Initial`, `Global`, `Common` and `Transition`. It checks that
+a failed scope lookup keeps the action as `Transition`, and that a failed action inventory
+records a diagnostic and falls back to deduplicated descriptor actions. This does not
+verify the behaviour of Jira's live API. Workflow registers and trigger functions are
+outside the walk; their descriptor form has not been verified.
 
 ## Requirements
 
