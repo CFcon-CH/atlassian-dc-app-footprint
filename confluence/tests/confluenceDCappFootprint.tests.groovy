@@ -2021,6 +2021,27 @@ ok("the line says the report above is unaffected", SelfCheck.summary(broken).con
 ok("the line says where the full answer is", SelfCheck.summary(broken).endsWith(SelfCheck.HINT))
 ok("a step nobody ran never produces a line", !SelfCheck.summary(broken).contains(SelfCheck.ON_REQUEST))
 check("a check with no steps at all is silent rather than green", SelfCheck.summary([]), null)
+check("an unavailable step list produces no warning", SelfCheck.summary(null), null)
+
+List<Map<String, Object>> mixedChecks = [
+    SelfCheck.step("Factory", false, "not installed"),
+    SelfCheck.blocked("Executor", "Factory"),
+    null,
+    SelfCheck.step("Catalogue", false, "missing column")
+]
+String mixedSummary = SelfCheck.summary(mixedChecks)
+check("each actual failure appears in order on the same summary line", mixedSummary,
+    "The read path behind the export did not fully resolve: Factory - not installed " +
+        "Catalogue - missing column " + SelfCheck.SCOPE + " " + SelfCheck.HINT)
+check("an absent step is not a failure and blocked steps remain distinct",
+    SelfCheck.failures(mixedChecks), [mixedChecks.get(0), mixedChecks.get(3)])
+String mixedCheckHtml = SelfCheck.html(mixedChecks)
+ok("missing and blocked steps do not hide a later failure from the detail table",
+    mixedCheckHtml.contains("<td>Catalogue</td><td>" + SelfCheck.NO + "</td><td>missing column</td>"))
+ok("an unavailable step list keeps the requested HTML table empty",
+    SelfCheck.html(null).contains("<tbody></tbody>"))
+ok("a whitespace-only failure reason still explains that no reason was reported",
+    String.valueOf(SelfCheck.unreachable("   ").get(0).get("detail")).contains("no reason was reported"))
 
 /* --- the section, on request ----------------------------------------------- */
 
