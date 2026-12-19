@@ -987,6 +987,18 @@ check("padding is trimmed, markup is not",
 /* an entity must not be decoded on the way back in */
 ok("entities are not decoded", PageExport.parseDecisions(verbatimPage).decisions.get("a.b").contains("&amp;"))
 
+// The editor can leave empty table bodies and rows without cells around its
+// decision tables. They do not make an otherwise valid read inconclusive.
+String editorTables = "<table><tbody>\n</tbody></table>" +
+    "<table><tbody><tr><th>Decision</th><th>App key</th></tr>" +
+    "<tr>\n</tr><tr><td>KEEP</td><td/></tr>" +
+    "<tr><td><p><strong>KEEP</strong> &amp; review</p></td><td><p>app&amp;owner</p></td></tr>" +
+    "</tbody></table>"
+DecisionRead editorRead = PageExport.parseDecisions(marked(editorTables))
+ok("empty editor tables and rows do not block a valid decision read", editorRead.isWriteAllowed())
+check("empty app key is skipped and only the key is decoded",
+    editorRead.decisions, ["app&owner": "<p><strong>KEEP</strong> &amp; review</p>"])
+
 /* ---- 18. red before green: the pre-rewrite parser as a control ------------ */
 
 /* Reproduces the shape of confluence-addon-analysis.groovy: only the first
