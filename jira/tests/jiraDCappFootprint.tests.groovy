@@ -1154,6 +1154,51 @@ check("Jira JSON app map preserves raw reach uncertainty", assessedImpactMap.get
 ok("Jira JSON app map exposes impact dimensions",
     ((List<Map<String, Object>>) assessedImpactMap.get("dimensions")).size() >= 2)
 
+/* ---- incomplete evidence must not turn into a measured zero --------------- */
+class JiraSparseImpactCases {
+    static void run(Closure check, Closure ok) {
+        ProjectPartition absent = ProjectPartition.split(null, ["A"] as Set<String>, ["Z"] as Set<String>)
+        ok.call("no reference keys means no active, archived or unknown project membership",
+            absent.complete() && absent.activeKeys.isEmpty() && absent.archivedKeys.isEmpty())
+        ProjectPartition conflicting = ProjectPartition.split(["A", "B", "C", "C"],
+            ["A", "C"] as Set<String>, ["B", "C"] as Set<String>)
+        check.call("a project in both inventories stays unknown without affecting exclusive membership",
+            [conflicting.activeKeys, conflicting.archivedKeys, conflicting.unknownKeys], [["A"], ["B"], ["C"]])
+
+        ImpactAssessment absentDimensions = ImpactPolicy.assess(null, true)
+        check.call("an incomplete collection with no measurements still needs review", absentDimensions.level, "REVIEW_REQUIRED")
+        ok.call("an app with no assessment cannot be a decommission candidate",
+            !ImpactPolicy.isDecommissionCandidate(false, null))
+        ImpactDimension known = new ImpactDimension("known", "Known project reach", 6L, 10L, false)
+        ImpactDimension missing = new ImpactDimension("missing", "Unknown issue reach", 6L, 0L, false)
+        ImpactAssessment evidence = ImpactPolicy.assess([null, known, missing], false)
+        check.call("a missing dimension and a zero denominator do not hide known critical reach", evidence.level, "CRITICAL")
+        ok.call("a positive observation without a denominator remains incomplete alongside critical reach", evidence.partial)
+        List<Map<String, Object>> published = (List<Map<String, Object>>) evidence.asMap().get("dimensions")
+        check.call("only concrete dimensions are published", published.collect { Map<String, Object> row -> row.get("key") },
+            ["known", "missing"])
+        check.call("a dimension with a zero denominator publishes no percentage", published.get(1).get("percent"), null)
+
+        WorkflowReference ref = new WorkflowReference(name: "Measured project, no issue counts",
+            reachState: Fp.MEASURED, reachPartitionState: Fp.MEASURED)
+        ref.projectKeys.addAll(["A", "Z"])
+        ref.activeProjectKeys.add("A")
+        ref.archivedProjectKeys.add("Z")
+        AppFootprint appWithArchiveGap = new AppFootprint()
+        appWithArchiveGap.workflowReferences.add(ref)
+        appWithArchiveGap.finish(null, Collections.<String, Long>emptyMap())
+        ImpactAssessment archiveGap = ImpactAnalyzer.assessJira(appWithArchiveGap,
+            true, true, true, null, 2L, 100L, 100L, false)
+        check.call("known active project reach still sets the level when archived counts are incomplete", archiveGap.level, "CRITICAL")
+        ok.call("the missing archive count makes overall impact partial without degrading the project dimension",
+            archiveGap.partial && !archiveGap.dimensions.find { ImpactDimension d -> d.key == "impactedProjects" }.partial)
+        ImpactDimension issueReach = archiveGap.dimensions.find { ImpactDimension d -> d.key == "impactedIssues" }
+        check.call("the missing active issue count is unavailable, not zero percent", issueReach.asMap().get("percent"), null)
+    }
+}
+
+JiraSparseImpactCases.run(check, ok)
+
 AppFootprint disabledMachineOutput = new AppFootprint()
 disabledMachineOutput.customFields.add(new CustomFieldFootprint(
     issuesWithValueState: Fp.DISABLED, issueSplitState: Fp.DISABLED))
