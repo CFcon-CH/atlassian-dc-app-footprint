@@ -886,20 +886,22 @@ incompleteWorkflow.archivedProjectKeys.add("ARCHIVED")
 incompleteWorkflow.unknownProjectKeys.add("UNKNOWN")
 CustomFieldFootprint incompleteField = new CustomFieldFootprint(name: "Incomplete field",
     reachState: Fp.MEASURED, reachPartitionState: Fp.ERROR)
-incompleteField.reachProjectKeys.addAll(["FIELD", "ARCHIVED", "UNKNOWN"])
+incompleteField.reachProjectKeys.addAll(["FIELD", "ARCHIVED", "FIELD_ARCHIVED", "FIELD_UNKNOWN"])
 incompleteField.activeReachProjectKeys.add("FIELD")
-incompleteField.archivedReachProjectKeys.add("ARCHIVED")
-incompleteField.unknownReachProjectKeys.add("UNKNOWN")
+incompleteField.archivedReachProjectKeys.addAll(["ARCHIVED", "FIELD_ARCHIVED"])
+incompleteField.unknownReachProjectKeys.add("FIELD_UNKNOWN")
 AppFootprint incompleteReach = new AppFootprint()
 incompleteReach.workflowReferences.add(incompleteWorkflow)
 incompleteReach.customFields.add(incompleteField)
-incompleteReach.finish([ACTIVE: 5L, FIELD: 7L], [ARCHIVED: 20L])
+incompleteReach.finish([ACTIVE: 5L, FIELD: 7L], [ARCHIVED: 20L, FIELD_ARCHIVED: 3L])
 check("incomplete inventories retain the full project union",
-    incompleteReach.impactedProjectKeys, ["ACTIVE", "ARCHIVED", "FIELD", "UNKNOWN"])
-check("unclassified project remains explicit", incompleteReach.unknownImpactedProjectKeys, ["UNKNOWN"])
+    incompleteReach.impactedProjectKeys, ["ACTIVE", "ARCHIVED", "FIELD", "FIELD_ARCHIVED", "FIELD_UNKNOWN", "UNKNOWN"])
+check("unclassified projects remain explicit for both sources",
+    incompleteReach.unknownImpactedProjectKeys, ["FIELD_UNKNOWN", "UNKNOWN"])
 check("known active issues survive a partial partition", incompleteReach.activeImpactedIssues, 12L)
-check("shared archived project is counted once even when partial", incompleteReach.archivedImpactedIssues, 20L)
-check("known split counts form a combined lower bound", incompleteReach.impactedIssues, 32L)
+check("field-only archive reach is retained without counting the shared project twice",
+    incompleteReach.archivedImpactedIssues, 23L)
+check("known split counts form a combined lower bound", incompleteReach.impactedIssues, 35L)
 ok("incomplete inventory makes both reach partitions partial",
     incompleteReach.activeImpactPartial && incompleteReach.archivedImpactPartial)
 incompleteReach.finish([ACTIVE: 5L, FIELD: 7L], [:])
@@ -926,6 +928,19 @@ check("archive off preserves measured active issues", activeReach.activeImpacted
 check("archive off has no archived issue total", activeReach.archivedImpactedIssues, null)
 ok("archive off does not make active reach partial", !activeReach.activeImpactPartial)
 
+// With the archive inventory disabled, reached but unclassified keys can still exist.
+activeWorkflow.projectKeys.add("WORKFLOW_UNCLASSIFIED")
+activeWorkflow.unknownProjectKeys.add("WORKFLOW_UNCLASSIFIED")
+activeField.reachProjectKeys.add("FIELD_UNCLASSIFIED")
+activeField.unknownReachProjectKeys.add("FIELD_UNCLASSIFIED")
+activeReach.finish([ACTIVE: 5L, FIELD: 7L], null)
+check("archive off retains unclassified reach from both sources",
+    activeReach.unknownImpactedProjectKeys, ["FIELD_UNCLASSIFIED", "WORKFLOW_UNCLASSIFIED"])
+check("unclassified evidence does not become active reach", activeReach.activeImpactedProjectKeys, ["ACTIVE", "FIELD"])
+check("unclassified evidence does not become known archive reach", activeReach.archivedImpactedProjectKeys, [])
+ok("archive-off reach is incomplete only on the archived side",
+    !activeReach.activeImpactPartial && activeReach.archivedImpactPartial && !activeReach.workflowReachPartitionPartial)
+
 AppFootprint failedFieldReach = new AppFootprint()
 failedFieldReach.customFields.add(new CustomFieldFootprint(name: "Unreadable field", reachState: Fp.ERROR))
 failedFieldReach.finish()
@@ -945,6 +960,23 @@ check("negative active issue total is incomplete", negativeTotals.state, Fp.ERRO
 IssueTotals incompleteTotals = IssueTotals.split(Long.valueOf(100L), Long.valueOf(30L), false)
 check("incomplete archived count has no active denominator", incompleteTotals.active, null)
 check("incomplete archived count is not measured", incompleteTotals.state, Fp.ERROR)
+
+ProjectPartition missingInventories = ProjectPartition.split(["UNKNOWN", null, "UNKNOWN"], null, null)
+check("an unavailable inventory does not erase or duplicate a reported key", missingInventories.unknownKeys, ["UNKNOWN"])
+ok("an unavailable inventory does not classify an unknown project",
+    !missingInventories.complete() && missingInventories.activeKeys.isEmpty() && missingInventories.archivedKeys.isEmpty())
+IssueTotals missingInstanceCount = IssueTotals.split(null, 30L, true)
+check("an absent instance count cannot supply the active denominator", missingInstanceCount.active, null)
+check("a known archive count alone does not make the split measured", missingInstanceCount.state, Fp.ERROR)
+IssueTotals missingArchiveCount = IssueTotals.split(100L, null, true)
+check("an absent archived count is not treated as zero", missingArchiveCount.state, Fp.ERROR)
+check("an absent archived count cannot supply the active denominator", missingArchiveCount.active, null)
+IssueTotals negativeArchiveCount = IssueTotals.split(100L, -1L, true)
+check("a negative archived count is not measured", negativeArchiveCount.state, Fp.ERROR)
+check("a negative archived count cannot inflate the active denominator", negativeArchiveCount.active, null)
+IssueTotals allArchived = IssueTotals.split(30L, 30L, true)
+check("an instance with only archived issues has a measured zero active count", allArchived.active, 0L)
+check("a zero active denominator still comes from measured counts", allArchived.state, Fp.MEASURED)
 
 /* ---- 14. instance-relative impact policy -------------------------------- */
 
