@@ -2226,6 +2226,72 @@ check("an entry without args is still counted",
             actions: [new FakeAction(identifier: 1, label: "Go",
                 unconditional: new FakeResult(post: [new Object()]))])]), []).size(), 1)
 
+/* ---- sparse and recursive workflow descriptors -------------------------- */
+
+({ ->
+    FakeAction sparse = new FakeAction(identifier: 71, label: "Sparse transition",
+        pre: null, vals: [null, fn("com.acme.Validator", null)], conditional: null)
+    FakeWorkflowDescriptor partial = new FakeWorkflowDescriptor(initial: [null, sparse],
+        global: null, common: null, steps: null)
+    List<WorkflowExtension> sparseRows = Fp.walkWorkflow(null, partial, [])
+    check("missing descriptor collections and null entries do not hide the remaining validator",
+        sparseRows.collect { WorkflowExtension row -> row.className }, ["com.acme.Validator"])
+    WorkflowExtension validator = sparseRows.find { WorkflowExtension row -> row.className == "com.acme.Validator" }
+    check("the remaining validator keeps its original slot and chain length",
+        [validator?.position, validator?.chainLength], [2, 2])
+
+    FakeCondGroup cycle = new FakeCondGroup(kind: "OR")
+    cycle.members.add(new FakeCond(args: ["class.name": "com.acme.RepeatedCondition"]))
+    cycle.members.add(cycle)
+    FakeCondGroup missingType = new FakeCondGroup(kind: null, members: [
+        null, new FakeCondGroup(kind: "AND"),
+        new FakeCondGroup(kind: "", members: [new FakeCond(args: ["class.name": "com.acme.UntypedCondition"])]),
+        cycle
+    ])
+    FakeAction cyclic = new FakeAction(identifier: 72, label: "Cyclic restriction",
+        restriction: new FakeRestriction(group: missingType))
+    FakeAction later = new FakeAction(identifier: 73, label: "Later transition",
+        post: [fn("com.acme.LaterFunction", null)])
+    List<WorkflowExtension> recursive = Fp.walkWorkflow(null,
+        new FakeWorkflowDescriptor(initial: [cyclic, later]), [])
+    List<WorkflowExtension> repeated = recursive.findAll { WorkflowExtension row -> row.className == "com.acme.RepeatedCondition" }
+    check("recursion stops at the depth limit without discarding the allowed condition paths", repeated.size(), 12)
+    check("a cyclic group does not prevent reading the next transition",
+        recursive.find { WorkflowExtension row -> row.className == "com.acme.LaterFunction" }?.transitionId, 73)
+    check("untyped parent and child groups keep the path without empty type labels",
+        recursive.find { WorkflowExtension row -> row.className == "com.acme.UntypedCondition" }?.chain,
+        "transition conditions / group 2")
+
+    FakeAction conditionalGaps = new FakeAction(identifier: 74, label: "Conditional gaps", conditional: [
+        null, new FakeCondResult(conds: null, pre: [fn("com.acme.Prepare", null)], vals: [fn("com.acme.Validate", null)],
+            post: [fn("com.acme.Complete", null)])
+    ])
+    List<WorkflowExtension> resultRows = Fp.walkWorkflow(null,
+        new FakeWorkflowDescriptor(initial: [conditionalGaps]), [])
+    check("the remaining result keeps its branch number and all three extension chains",
+        resultRows.collect { WorkflowExtension row -> row.chain },
+        ["conditional result 2 pre-functions", "conditional result 2 validators", "conditional result 2 post-functions"])
+
+    FakeAction earlier = new FakeAction(identifier: 75, label: "Earlier",
+        post: [fn("com.acme.First", null), fn("com.acme.Second", null)])
+    FakeAction independent = new FakeAction(identifier: 76, label: "Independent",
+        post: [fn("com.acme.Independent", null)])
+    List<WorkflowExtension> ordering = Fp.walkWorkflow(null,
+        new FakeWorkflowDescriptor(initial: [earlier, independent]), [])
+    ordering.each { WorkflowExtension row ->
+        row.workflowName = "Ordering fixture"
+        row.ownerPluginKey = row.className == "com.acme.First" ? "com.acme" : "com.other"
+    }
+    Collections.reverse(ordering)
+    Fp.markOrdering(ordering)
+    WorkflowExtension first = ordering.find { WorkflowExtension row -> row.className == "com.acme.First" }
+    check("ordering uses descriptor slots rather than input order",
+        [first?.followedBy, first?.followedByOther, first?.orderingStatus], [1, 1, Fp.ORDERING_YES])
+    WorkflowExtension isolated = ordering.find { WorkflowExtension row -> row.className == "com.acme.Independent" }
+    check("a same-named chain on a different transition has no followers",
+        [isolated?.followedBy, isolated?.followedByOther, isolated?.orderingStatus], [0, 0, Fp.ORDERING_NO])
+}).call()
+
 /* ---- attribution: the two-tier fallback --------------------------------- */
 
 /*
