@@ -26,6 +26,87 @@ def ok = { String name, boolean condition ->
     }
 }
 
+/* ---- Plugin names and module landscape ----------------------------------- */
+
+class FootprintPluginNameFixture {
+    String name
+    String i18nNameKey
+    String key = "org.example.plugin"
+}
+
+class FootprintNameTranslations {
+    final List<String> requested = []
+    String translation
+    boolean unavailable
+
+    String getText(String key) {
+        requested.add(key)
+        if (unavailable) {
+            throw new IllegalStateException("translation service unavailable")
+        }
+        return translation
+    }
+}
+
+class JiraPresentationCases {
+    static void pluginNames(Closure check) {
+        String key = "plugin.display.name"
+        FootprintPluginNameFixture plugin = new FootprintPluginNameFixture(name: "Descriptor name", i18nNameKey: key)
+        FootprintNameTranslations i18n = new FootprintNameTranslations(translation: "Localised name")
+        check.call("a real translation wins over the descriptor", Fp.resolvePluginName(plugin, i18n), "Localised name")
+        check.call("translation uses the plugin's i18n key", i18n.requested, [key])
+        for (String unusable : [null, " \t ", key]) {
+            i18n.translation = unusable
+            check.call("unusable translation ${unusable?.inspect()} keeps the descriptor".toString(),
+                Fp.resolvePluginName(plugin, i18n), "Descriptor name")
+        }
+        i18n.unavailable = true
+        check.call("a translation service failure keeps the descriptor", Fp.resolvePluginName(plugin, i18n), "Descriptor name")
+        check.call("a plugin key with no i18n service keeps the descriptor", Fp.resolvePluginName(plugin, null), "Descriptor name")
+        i18n.requested.clear()
+        for (String unusableKey : [null, " \t "]) {
+            plugin.i18nNameKey = unusableKey
+            check.call("missing translation key ${unusableKey?.inspect()} keeps the descriptor".toString(),
+                Fp.resolvePluginName(plugin, i18n), "Descriptor name")
+        }
+        check.call("missing keys never call the translation service", i18n.requested, [])
+        for (String unusableName : [null, " \t "]) {
+            plugin.name = unusableName
+            check.call("missing descriptor ${unusableName?.inspect()} falls back to the plugin key".toString(),
+                Fp.resolvePluginName(plugin, i18n), plugin.key)
+        }
+    }
+
+    static void moduleLandscape(Closure check, Closure ok) {
+        Map<String, Integer> types = ["omega": 5, "Beta <API>": 5, "Z top": 6]
+        int cap = PageExport.MAX_MODULE_TYPES
+        for (int i = 0; i < cap; i++) {
+            types.put(String.format(Locale.ROOT, "Other %03d", i), 1)
+        }
+        Map<String, Object> first = [categories: ["Workflow": 3, "UI": 2], moduleTypes: types]
+        Map<String, Object> second = [categories: ["UI": 2]]
+        String html = PageExport.renderModules([first, second], Locale.ROOT)
+        int ui = html.indexOf("<td><p>UI</p></td><td><p>4</p></td>")
+        int workflow = html.indexOf("<td><p>Workflow</p></td><td><p>3</p></td>")
+        ok.call("category counts fold across apps and rank by count", ui >= 0 && workflow > ui)
+        int top = html.indexOf("<td><p>Z top</p></td><td><p>6</p></td>")
+        int beta = html.indexOf("<td><p>Beta &lt;API&gt;</p></td><td><p>5</p></td>")
+        int omega = html.indexOf("<td><p>omega</p></td><td><p>5</p></td>")
+        ok.call("types rank by count, then case-insensitive name, with labels escaped", top >= 0 && beta > top && omega > beta)
+        check.call("module type table retains exactly the documented maximum rows",
+            html.substring(html.indexOf("<th><p>Module Type</p></th>")).count("<tr>"), cap)
+        ok.call("cap drops the lowest ranked type", !html.contains(String.format(Locale.ROOT, "Other %03d", cap - 1)))
+        Map<String, Object> oneType = [moduleTypes: ["Only type": 1]]
+        String small = PageExport.renderModules([oneType], Locale.ROOT)
+        ok.call("a short type table displays every row with no category table",
+            small.contains("<td><p>Only type</p></td><td><p>1</p></td>") && !small.contains("<th><p>Module Category</p></th>"))
+        check.call("no module counts means no landscape section", PageExport.renderModules([[:]], Locale.ROOT), "")
+    }
+}
+
+JiraPresentationCases.pluginNames(check)
+JiraPresentationCases.moduleLandscape(check, ok)
+
 /* ---- 1. html escaping ---------------------------------------------------- */
 
 check("html null", Fp.html(null), "")
