@@ -1164,6 +1164,35 @@ check("a fresh page carries no decisions", fresh.decisionsRead, 0)
 check("a fresh page carries no orphans", fresh.orphanKeys.size(), 0)
 check("a fresh page raises no warning", fresh.warnings.size(), 0)
 
+/* Exported pages can outlive the instance; each known identity field must survive. */
+class ConfluenceExportIdentityCases {
+    static void run(Closure ok) {
+        Map<String, String> labels = [siteTitle: 'Instance', baseUrl: 'Base URL',
+                                      instanceVersion: 'Confluence version', instanceBuild: 'Confluence build']
+        Map<String, String> values = [siteTitle: 'Research & Development', baseUrl: 'https://wiki.example.test',
+                                      instanceVersion: '9.2.1', instanceBuild: '12345']
+        Map<String, String> renderedValues = new LinkedHashMap<String, String>(values)
+        renderedValues.put('siteTitle', 'Research &amp; Development')
+        for (String present : labels.keySet()) {
+            Map<String, Object> report = [(present): values.get(present)]
+            Map<String, Object> request = [report: report]
+            String storage = PageExport.render(request, new DecisionRead(), Locale.US).storage
+            ok.call('a single known ' + labels.get(present) + ' keeps the instance section',
+                storage.contains('<h2>Instance</h2>'))
+            for (Map.Entry<String, String> field : labels.entrySet()) {
+                String expected = field.key == present ? renderedValues.get(present) : Cfp.NA
+                ok.call('instance field ' + field.value + ' when only ' + labels.get(present) + ' is known',
+                    storage.contains('<tr><td><p>' + field.value + '</p></td><td><p>' + expected + '</p></td></tr>'))
+            }
+        }
+        Map<String, Object> empty = [:]
+        ok.call('no source instance metadata means there is no instance section',
+            !PageExport.render(empty, new DecisionRead(), Locale.US).storage.contains('<h2>Instance</h2>'))
+    }
+}
+
+ConfluenceExportIdentityCases.run(ok)
+
 /* an app row without a state must default to not measured, never to zero */
 Map<String, Object> statelessPayload = buildPayload()
 ((List<Map<String, Object>>) statelessPayload.get("apps")).get(1).remove("currentState")
