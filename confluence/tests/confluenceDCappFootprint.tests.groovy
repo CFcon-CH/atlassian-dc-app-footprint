@@ -617,6 +617,25 @@ ImpactAssessment persistenceImpact = ImpactAnalyzer.assessConfluence(
     persistence, true, true, Long.valueOf(100L), Long.valueOf(10L), false)
 check("persistence-only Confluence app requires review", persistenceImpact.level, "REVIEW_REQUIRED")
 
+// The compact report still lists enabled persistence capabilities when the full
+// module inventory is omitted. Inventory evidence must not turn into usage.
+Map<String, Object> compactPersistence = persistence.asMap(false, persistenceImpact)
+List<Map<String, Object>> publishedPersistence = (List<Map<String, Object>>) compactPersistence.get("persistenceCapabilities")
+check("compact report exposes the five enabled persistence descriptor types",
+    publishedPersistence.collect { Map<String, Object> item -> item.get("descriptorName") },
+    ["BlueprintModuleDescriptor", "SpaceBlueprintModuleDescriptor", "ContentTemplateModuleDescriptor",
+        "TemplateModuleDescriptor", "CustomContentModuleDescriptor"])
+ok("persistence capability rows do not include the disabled blueprint",
+    publishedPersistence.every { Map<String, Object> item -> item.get("enabled") == Boolean.TRUE })
+ok("compact report omits the full inventory", !compactPersistence.containsKey("modules"))
+check("persistence inventory by itself is not detected usage",
+    ((Map<String, Object>) compactPersistence.get("currentFootprint")).get("detected"), false)
+Map<String, Object> detailedPersistence = persistence.asMap(true, persistenceImpact)
+check("detailed report includes all modules without changing the persistence evidence",
+    detailedPersistence.get("persistenceCapabilities"), publishedPersistence)
+check("detailed report includes all seven modules, not only the persistence subset",
+    ((List<?>) detailedPersistence.get("modules")).size(), 7)
+
 ImpactAssessment emptyImpact = ImpactAnalyzer.assessConfluence(
     emptyApp, true, true, Long.valueOf(100L), Long.valueOf(10L), false)
 check("complete Confluence zero is no detectable footprint",
