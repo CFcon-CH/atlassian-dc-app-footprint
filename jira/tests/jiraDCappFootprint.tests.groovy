@@ -596,6 +596,41 @@ check("merge sums", mergedTokens.get("alpha.token"), 5)
 check("merge keeps", mergedTokens.get("gamma.token"), 5)
 check("merge size", mergedTokens.size(), 3)
 
+/* ---- scanner boundaries: unavailable snapshots and absent candidates ------ */
+
+({ ->
+    WorkflowSnapshot noDescriptor = new WorkflowSnapshot(name: "Unavailable", xml: null)
+    WorkflowSnapshot emptyDescriptor = new WorkflowSnapshot(name: "Empty", xml: "")
+    WorkflowSnapshot readable = new WorkflowSnapshot(name: "Readable",
+        xml: "<workflow><arg>com.acme.Handler</arg><arg>com.acme.Handler</arg></workflow>")
+    ok("a missing descriptor is not scannable", !noDescriptor.isScannable())
+    ok("an empty serialized descriptor is not scannable", !emptyDescriptor.isScannable())
+    ok("a serialized workflow is scannable", readable.isScannable())
+    check("no serialized input yields no token index", [Fp.tokenize(noDescriptor.xml), Fp.tokenize(emptyDescriptor.xml)], [[:], [:]])
+    check("an unavailable index does not advertise a safe candidate", Fp.mayOccur(null, "com.acme.Handler"), false)
+    check("the indexed count for an unavailable index cannot invent a reference",
+        Fp.countIn([:], null, noDescriptor.xml, "com.acme.Handler"), 0)
+    check("the literal fallback does not invent references when serialization failed",
+        Fp.countIn([:], null, noDescriptor.xml, "acme:handler"), 0)
+
+    Map<String, Integer> tokens = Fp.tokenize(readable.xml)
+    String blob = Fp.blob(tokens)
+    check("a real descriptor counts each matching handler", Fp.countIn(tokens, blob, readable.xml, "com.acme.Handler"), 2)
+    check("a missing needle gives neither a scan candidate nor matches",
+        [Fp.mayOccur(blob, null), Fp.countIn(tokens, blob, readable.xml, null)], [false, 0])
+    check("an empty needle matches no positions even against a readable descriptor",
+        Fp.countIn(tokens, blob, readable.xml, ""), 0)
+    check("the reference counter also treats null and empty needles as absent",
+        [Fp.occurrences(readable.xml, null), Fp.occurrences(readable.xml, "")], [0, 0])
+
+    Fp.note(null, "Unavailable descriptor without a diagnostics sink", new IllegalStateException("unavailable"))
+    List<String> scanDiagnostics = []
+    Fp.note(scanDiagnostics, "Read descriptor", new java.io.IOException())
+    Fp.note(scanDiagnostics, "Serialize descriptor", new IllegalArgumentException(" \t "))
+    check("missing or blank provider messages report the failed action and type without a dangling suffix",
+        scanDiagnostics, ["Read descriptor -> IOException", "Serialize descriptor -> IllegalArgumentException"])
+}).call()
+
 /* ---- 11. head to head: original algorithm versus three-stage lookup -------- */
 
 int workflowCount = 100
