@@ -1,0 +1,97 @@
+# Bootstrap release: direct paths are still tracked and remain available.
+# Apply only after approval of the distribution decision and after protecting v* tags.
+name: Standalone script bundle
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+concurrency:
+  group: standalone-release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  assemble:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@08eba0b27e820071cde6df949e0beb9ba4906955 # v4.3.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify source and component versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ $GITHUB_REF_NAME =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          commit=$(git rev-parse HEAD)
+          [[ $commit == "$(git rev-parse "refs/tags/$GITHUB_REF_NAME^{commit}")" ]]
+          git merge-base --is-ancestor "$commit" refs/remotes/origin/main
+          version() {
+            local values
+            values=$(sed -nE 's/^[[:space:]]*static final String VERSION = "([0-9]+\.[0-9]+)"$/\1/p' "$1")
+            [[ $values =~ ^[0-9]+\.[0-9]+$ ]] || return 1
+            printf '%s' "$values"
+          }
+          jira=jira/jiraDCappFootprint.groovy
+          confluence=confluence/confluenceDCappFootprint.groovy
+          probe=confluence/tools/scriptRunnerRegistryProbe.groovy
+          jira_version=$(version "$jira")
+          confluence_version=$(version "$confluence")
+          probe_version=$(version "$probe")
+          python3 tools/readme-version-lockstep.py README.md "$jira_version" "$confluence_version"
+          git diff --exit-code -- README.md
+          python3 tools/standalone-bootstrap.py . "$RUNNER_TEMP/assembled"
+          python3 tools/standalone-bootstrap.py . "$RUNNER_TEMP/repeat"
+          diff -r "$RUNNER_TEMP/assembled" "$RUNNER_TEMP/repeat"
+          output="$RUNNER_TEMP/bundle"
+          mkdir "$output"
+          for path in "$jira" "$confluence" "$probe"; do
+            asset="$RUNNER_TEMP/assembled/${path##*/}"
+            git show "$commit:$path" | cmp - "$asset"
+            cp "$asset" "$output/"
+          done
+          printf 'bundle=%s\ncommit=%s\n%s=%s\n%s=%s\n%s=%s\n' "$GITHUB_REF_NAME" "$commit" \
+            "${jira##*/}" "$jira_version" "${confluence##*/}" "$confluence_version" "${probe##*/}" "$probe_version" > "$output/SOURCES.txt"
+          (cd "$output" && LC_ALL=C sha256sum -- *.groovy SOURCES.txt > SHA256SUMS)
+      - name: Verify exact-commit CI before staging a release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+            -f head_sha="$(git rev-parse HEAD)" -f event=push -f branch=main -f per_page=100 |
+            jq -e 'any(.workflow_runs[]; .status == "completed" and .conclusion == "success")' >/dev/null
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: standalone-bundle
+          path: ${{ runner.temp }}/bundle
+          if-no-files-found: error
+  stage:
+    runs-on: ubuntu-latest
+    needs: assemble
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: standalone-bundle
+          path: bundle
+      - name: Create draft and verify uploaded asset bytes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          (cd bundle && sha256sum --check --strict SHA256SUMS)
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "Standalone scripts $GITHUB_REF_NAME" --notes-file bundle/SOURCES.txt \
+            bundle/jiraDCappFootprint.groovy bundle/confluenceDCappFootprint.groovy \
+            bundle/scriptRunnerRegistryProbe.groovy bundle/SOURCES.txt bundle/SHA256SUMS
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir retrieved \
+            --pattern '*.groovy' --pattern SOURCES.txt --pattern SHA256SUMS
+          diff -r bundle retrieved
+          (cd retrieved && sha256sum --check --strict SHA256SUMS)
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft | grep -Fx true
