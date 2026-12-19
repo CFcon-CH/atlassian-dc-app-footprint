@@ -840,6 +840,63 @@ Map<String, Object> splitWorkflowMap = splitWorkflow.asMap()
 check("workflow JSON exposes active reach", splitWorkflowMap.get("activeProjectKeys"), ["SECOND"])
 check("workflow JSON exposes archived reach", splitWorkflowMap.get("archivedProjectKeys"), ["ARCHIVED"])
 
+// A partial partition keeps all known project evidence, but unknown projects
+// must not be treated as active or archived work items.
+WorkflowReference incompleteWorkflow = new WorkflowReference(name: "Incomplete workflow", references: 1,
+    reachState: Fp.MEASURED, reachPartitionState: Fp.ERROR)
+incompleteWorkflow.projectKeys.addAll(["ACTIVE", "ARCHIVED", "UNKNOWN"])
+incompleteWorkflow.activeProjectKeys.add("ACTIVE")
+incompleteWorkflow.archivedProjectKeys.add("ARCHIVED")
+incompleteWorkflow.unknownProjectKeys.add("UNKNOWN")
+CustomFieldFootprint incompleteField = new CustomFieldFootprint(name: "Incomplete field",
+    reachState: Fp.MEASURED, reachPartitionState: Fp.ERROR)
+incompleteField.reachProjectKeys.addAll(["FIELD", "ARCHIVED", "UNKNOWN"])
+incompleteField.activeReachProjectKeys.add("FIELD")
+incompleteField.archivedReachProjectKeys.add("ARCHIVED")
+incompleteField.unknownReachProjectKeys.add("UNKNOWN")
+AppFootprint incompleteReach = new AppFootprint()
+incompleteReach.workflowReferences.add(incompleteWorkflow)
+incompleteReach.customFields.add(incompleteField)
+incompleteReach.finish([ACTIVE: 5L, FIELD: 7L], [ARCHIVED: 20L])
+check("incomplete inventories retain the full project union",
+    incompleteReach.impactedProjectKeys, ["ACTIVE", "ARCHIVED", "FIELD", "UNKNOWN"])
+check("unclassified project remains explicit", incompleteReach.unknownImpactedProjectKeys, ["UNKNOWN"])
+check("known active issues survive a partial partition", incompleteReach.activeImpactedIssues, 12L)
+check("shared archived project is counted once even when partial", incompleteReach.archivedImpactedIssues, 20L)
+check("known split counts form a combined lower bound", incompleteReach.impactedIssues, 32L)
+ok("incomplete inventory makes both reach partitions partial",
+    incompleteReach.activeImpactPartial && incompleteReach.archivedImpactPartial)
+incompleteReach.finish([ACTIVE: 5L, FIELD: 7L], [:])
+check("missing archived issue count retains the combined lower bound", incompleteReach.impactedIssues, 12L)
+incompleteReach.finish([ACTIVE: 5L, FIELD: 7L], null)
+check("no archived count map leaves combined issues unknown", incompleteReach.impactedIssues, null)
+check("no archived count map does not erase known active issues", incompleteReach.activeImpactedIssues, 12L)
+
+// With the archive scan off, Jira still has measured active evidence.
+WorkflowReference activeWorkflow = new WorkflowReference(name: "Active workflow", references: 1,
+    reachState: Fp.MEASURED, reachPartitionState: Fp.DISABLED)
+activeWorkflow.projectKeys.add("ACTIVE")
+activeWorkflow.activeProjectKeys.add("ACTIVE")
+CustomFieldFootprint activeField = new CustomFieldFootprint(name: "Active field",
+    reachState: Fp.MEASURED, reachPartitionState: Fp.DISABLED)
+activeField.reachProjectKeys.add("FIELD")
+activeField.activeReachProjectKeys.add("FIELD")
+AppFootprint activeReach = new AppFootprint()
+activeReach.workflowReferences.add(activeWorkflow)
+activeReach.customFields.add(activeField)
+activeReach.finish([ACTIVE: 5L, FIELD: 7L], null)
+check("archive off preserves active projects from both sources", activeReach.activeImpactedProjectKeys, ["ACTIVE", "FIELD"])
+check("archive off preserves measured active issues", activeReach.activeImpactedIssues, 12L)
+check("archive off has no archived issue total", activeReach.archivedImpactedIssues, null)
+ok("archive off does not make active reach partial", !activeReach.activeImpactPartial)
+
+AppFootprint failedFieldReach = new AppFootprint()
+failedFieldReach.customFields.add(new CustomFieldFootprint(name: "Unreadable field", reachState: Fp.ERROR))
+failedFieldReach.finish()
+ok("a failed field reach is partial, not unevaluated",
+    failedFieldReach.impactState != Fp.NOT_EVALUATED && failedFieldReach.impactPartial)
+check("a failed field reach cannot invent an issue count", failedFieldReach.impactedIssues, null)
+
 IssueTotals validTotals = IssueTotals.split(Long.valueOf(100L), Long.valueOf(30L), true)
 check("issue total split derives active work items", validTotals.active, 70L)
 check("issue total split retains archived work items", validTotals.archived, 30L)
