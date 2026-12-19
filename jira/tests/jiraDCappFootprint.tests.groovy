@@ -2301,6 +2301,21 @@ Fp.resolveOwner(blank, installedKeys, implOwners, factoryOwners)
 ok("an entry with no class and no module key is not attributed",
     blank.ownerPluginKey == null && blank.attribution == null)
 
+WorkflowExtension ownerWithoutModule = new WorkflowExtension(kind: Fp.KIND_POST_FUNCTION,
+    fullModuleKey: "com.example.app", className: "com.example.factory.Other")
+Fp.resolveOwner(ownerWithoutModule, ["com.example.app"], null, ["com.example.factory.Other": "com.example.other"])
+check("a key containing only the installed app name still identifies its owner",
+    ownerWithoutModule.ownerPluginKey, "com.example.app")
+ok("owner evidence alone does not invent a module or its provenance",
+    ownerWithoutModule.moduleKey == null && ownerWithoutModule.moduleKeySource == null)
+WorkflowExtension factoryFallback = new WorkflowExtension(kind: Fp.KIND_POST_FUNCTION,
+    fullModuleKey: "", className: "com.example.factory.Other")
+Fp.resolveOwner(factoryFallback, ["com.example.app"], null, ["com.example.factory.Other": "com.example.other"])
+check("an absent implementation index can still leave factory-class ownership evidence",
+    factoryFallback.ownerPluginKey, "com.example.other")
+check("a stale owner prefix cannot be stripped from an unrelated module key",
+    Fp.moduleKeyOf("com.example.otherpost-function", "com.example.app"), null)
+
 /* ---- naming the module behind an entry ----------------------------------- */
 
 /*
@@ -2378,6 +2393,18 @@ WorkflowExtension noMatch = new WorkflowExtension(kind: Fp.KIND_VALIDATOR)
 noMatch.identity.addAll(["com.example.something.Entirely.Different"])
 Fp.identifyModule(noMatch, scriptRunnerModules)
 ok("an argument matching nothing names nothing", noMatch.moduleKey == null)
+
+WorkflowExtension sparseModules = new WorkflowExtension(kind: Fp.KIND_CONDITION)
+sparseModules.identity.add("com.example.workflow.UniqueCondition")
+Fp.identifyModule(sparseModules, [null, "wrapper-com.example.workflow.UniqueCondition"])
+check("a missing registered key does not hide the unique usable match",
+    sparseModules.moduleKey, "wrapper-com.example.workflow.UniqueCondition")
+WorkflowExtension conflictingModules = new WorkflowExtension(kind: Fp.KIND_CONDITION)
+conflictingModules.identity.addAll(["com.example.workflow.UniqueCondition", "com.example.workflow.OtherCondition"])
+Fp.identifyModule(conflictingModules,
+    ["wrapper-com.example.workflow.UniqueCondition", "wrapper-com.example.workflow.OtherCondition"])
+ok("two descriptor identities matching different modules leave the name unassigned",
+    conflictingModules.moduleKey == null && conflictingModules.moduleKeySource == null)
 
 /*
  * red before green: naming the module from the implementation class instead of
