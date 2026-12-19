@@ -1752,6 +1752,31 @@ class FakeWorkflowDescriptor {
     Object getGlobalConditions() { return globalConditions }
 }
 
+/* Jira supplies one action inventory across scopes; the descriptor is only a fallback. */
+class FakeJiraWorkflowActions {
+    List<FakeAction> inventory = []
+    boolean inventoryFails
+    boolean classificationFails
+
+    Collection<FakeAction> getAllActions() {
+        if (inventoryFails) {
+            throw new IllegalStateException("inventory unavailable")
+        }
+        return inventory
+    }
+
+    boolean isInitialAction(FakeAction action) { return action.identifier == 1 }
+
+    boolean isGlobalAction(FakeAction action) {
+        if (classificationFails) {
+            throw new IllegalStateException("scope unavailable")
+        }
+        return action.identifier == 2
+    }
+
+    boolean isCommonAction(FakeAction action) { return action.identifier == 3 }
+}
+
 def fn = { String className, String moduleKey ->
     FakeFn f = new FakeFn()
     f.args = moduleKey == null ?
@@ -1759,6 +1784,33 @@ def fn = { String className, String moduleKey ->
         ["class.name": className, "full.module.key": moduleKey]
     return f
 }
+
+List<FakeAction> scopedActions = (1..5).collect { int id ->
+    new FakeAction(identifier: id, label: "Scope ${id}".toString(),
+        post: [fn("com.example.workflow.FollowUp", null)])
+}
+FakeWorkflowDescriptor fallbackDescriptor = new FakeWorkflowDescriptor(
+    steps: [new FakeStep(actions: [scopedActions[4], scopedActions[4]])])
+FakeJiraWorkflowActions liveWorkflow = new FakeJiraWorkflowActions(inventory: scopedActions.subList(0, 4))
+List<String> scopeDiagnostics = new ArrayList<String>()
+List<WorkflowExtension> scopedRows = Fp.walkWorkflow(liveWorkflow, fallbackDescriptor, scopeDiagnostics)
+check("Jira inventory is authoritative rather than unioned with descriptor actions",
+    scopedRows.collect { WorkflowExtension row -> row.transitionId }, [1, 2, 3, 4])
+check("native transition scopes stay distinct in report rows",
+    scopedRows.collect { WorkflowExtension row -> row.scope }, ["Initial", "Global", "Common", "Transition"])
+check("successful Jira inventory emits no diagnostics", scopeDiagnostics, [])
+
+liveWorkflow.classificationFails = true
+List<WorkflowExtension> unclassifiedRows = Fp.walkWorkflow(liveWorkflow, fallbackDescriptor, scopeDiagnostics)
+check("scope lookup failure keeps the report row as an ordinary transition",
+    unclassifiedRows.collect { WorkflowExtension row -> row.scope }, ["Initial", "Transition", "Transition", "Transition"])
+
+liveWorkflow.inventoryFails = true
+List<WorkflowExtension> fallbackRows = Fp.walkWorkflow(liveWorkflow, fallbackDescriptor, scopeDiagnostics)
+check("failed Jira inventory keeps a once-only descriptor fallback row",
+    fallbackRows.collect { WorkflowExtension row -> row.transitionId }, [5])
+check("failed Jira inventory is visible in diagnostics",
+    scopeDiagnostics, ["transition inventory -> IllegalStateException: inventory unavailable"])
 
 /* ---- attribution: full.module.key carries no separator ------------------- */
 
