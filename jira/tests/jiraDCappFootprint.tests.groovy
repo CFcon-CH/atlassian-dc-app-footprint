@@ -153,6 +153,11 @@ class JiraDecisionReadCases {
 
     static void run(Closure check, Closure ok) {
         String note = '<p><strong>KEEP</strong> &amp; revisit</p>'
+        // Before the first export there is no Confluence page to read. This
+        // must allow creation without treating a failed read as an empty one.
+        DecisionRead firstExport = new DecisionRead()
+        ok.call('a first export with no existing page allows writing', firstExport.isWriteAllowed())
+        check.call('a first export has no administrator decisions to carry', firstExport.decisions, [:])
         String macro = '<ac:structured-macro ac:name="status"><ac:parameter ac:name="title">Review</ac:parameter></ac:structured-macro>'
         String seed = '<p>' + PageExport.DECISION_SEED.replace(' ac:name="status"', ' ac:macro-id="sample" ac:name="status"') + '</p>'
         String appended = '<p><strong>KEEP</strong></p>' + macro
@@ -353,6 +358,8 @@ check("link keeps set values", Fp.link(base, null), "?includeSystem=true")
 check("link override adds", Fp.link(base, [format: "json"]), "?format=json&includeSystem=true")
 check("link override removes", Fp.link(base, [includeSystem: null]), "?")
 check("link encodes", Fp.link([q: "a b&c"] as LinkedHashMap, null), "?q=a+b%26c")
+check("link skips a removed option without dropping the remaining options",
+    Fp.link([first: "a", removed: "old", last: "b"], [removed: null]), "?first=a&last=b")
 
 /* ---- 6. category heuristic ----------------------------------------------- */
 
@@ -697,6 +704,10 @@ Map<String, Integer> mergedTokens = Fp.mergeTokens([
 check("merge sums", mergedTokens.get("alpha.token"), 5)
 check("merge keeps", mergedTokens.get("gamma.token"), 5)
 check("merge size", mergedTokens.size(), 3)
+check("a workflow with no indexed tokens does not discard other workflow indexes",
+    Fp.mergeTokens(new LinkedList<Map<String, Integer>>([
+        Fp.tokenize("com.acme.Handler"), Fp.tokenize("<x>?</x>"), Fp.tokenize("com.acme.Handler")
+    ])), ["com.acme.Handler": 2])
 check("a descriptor with no indexable tokens produces no search candidates",
     Fp.blob(Fp.tokenize("<x>?</x>")), "")
 check("the empty candidate index does not block a short literal from the full scan",
@@ -1237,6 +1248,22 @@ class JiraSparseImpactCases {
             archiveGap.partial && !archiveGap.dimensions.find { ImpactDimension d -> d.key == "impactedProjects" }.partial)
         ImpactDimension issueReach = archiveGap.dimensions.find { ImpactDimension d -> d.key == "impactedIssues" }
         check.call("the missing active issue count is unavailable, not zero percent", issueReach.asMap().get("percent"), null)
+
+        // The project partition can be complete even when the active count
+        // lookup omitted one of its projects (e.g. after a count read failed).
+        WorkflowReference incompleteCount = new WorkflowReference(name: "Known projects, one missing count",
+            reachState: Fp.MEASURED, reachPartitionState: Fp.MEASURED)
+        incompleteCount.projectKeys.addAll(["A", "B"])
+        incompleteCount.activeProjectKeys.addAll(["A", "B"])
+        AppFootprint countGap = new AppFootprint()
+        countGap.workflowReferences.add(incompleteCount)
+        countGap.finish([A: 3L], Collections.<String, Long>emptyMap())
+        ImpactAssessment countedPartially = ImpactAnalyzer.assessJira(countGap,
+            true, true, true, 100L, 100L, 100L, 100L, false)
+        ImpactDimension activeReach = countedPartially.dimensions.find { ImpactDimension d -> d.key == "impactedIssues" }
+        check.call("an omitted project count is kept as a lower bound rather than a complete total",
+            [countGap.activeImpactedIssues, activeReach.partial, countedPartially.partial], [3L, true, true])
+        ok.call("an omitted count does not undo the complete project partition", !countGap.workflowReachPartitionPartial)
 
         CustomFieldFootprint historyOnly = new CustomFieldFootprint(name: "Historical field",
             issuesWithValueState: Fp.MEASURED, issuesWithValue: 4L,
