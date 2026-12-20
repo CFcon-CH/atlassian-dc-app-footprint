@@ -1,8 +1,10 @@
 # Confluence App Footprint: administrator guide
 
-This guide covers [confluenceDCappFootprint.groovy](../confluence/confluenceDCappFootprint.groovy). It measures installed Confluence Data Center app capabilities and macro usage to support migration, renewal, and removal reviews. A scan does not uninstall or change an app.
+This guide covers `confluenceDCappFootprint.groovy`. It measures installed Confluence Data Center app capabilities and macro usage to support migration, renewal, and removal reviews. A scan does not uninstall or change an app.
 
 ## Install and open
+
+For the standalone download, see [Installation](../README.md#installation).
 
 You need Confluence Data Center 10, ScriptRunner 10 or newer, and membership in `confluence-administrators`. Put the Groovy file in the ScriptRunner script root. In **Administration > ScriptRunner > REST Endpoints**, create a **Custom endpoint** from the file and save it. Install from a file because the large script exceeds the inline serialized limit.
 
