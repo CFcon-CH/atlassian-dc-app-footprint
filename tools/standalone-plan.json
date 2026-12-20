@@ -1,0 +1,25 @@
+{
+  "jiraDCappFootprint.groovy": [
+    "jira/src/UtilitiesAndWorkflow.groovy",
+    "shared/ImpactPolicy.groovy",
+    "shared/ImpactDimension.groovy",
+    "shared/ImpactAssessment.groovy",
+    "jira/src/ImpactAndReport.groovy",
+    "shared/DecisionRead.groovy",
+    "shared/ExportOutcome.groovy",
+    "jira/src/PageExportAndEndpoint.groovy"
+  ],
+  "confluenceDCappFootprint.groovy": [
+    "confluence/src/Utilities.groovy",
+    "shared/ImpactPolicy.groovy",
+    "shared/ImpactDimension.groovy",
+    "shared/ImpactAssessment.groovy",
+    "confluence/src/ImpactAndPlatform.groovy",
+    "shared/DecisionRead.groovy",
+    "shared/ExportOutcome.groovy",
+    "confluence/src/PageExportAndEndpoint.groovy"
+  ],
+  "scriptRunnerRegistryProbe.groovy": [
+    "confluence/src/RegistryProbe.groovy"
+  ]
+}

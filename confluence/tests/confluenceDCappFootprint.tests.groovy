@@ -1802,10 +1802,7 @@ ok("the control paints an observation-only box the same as a degraded one",
 
 /* ---- 26. service-locator source contract ---------------------------------- */
 
-File endpointSource = new File("confluence/confluenceDCappFootprint.groovy")
-if (!endpointSource.isFile()) {
-    endpointSource = new File("../confluenceDCappFootprint.groovy")
-}
+File endpointSource = new File(System.getProperty("footprint.source"))
 ok("service-locator contract can read the endpoint source", endpointSource.isFile())
 String endpointText = endpointSource.isFile() ? endpointSource.getText("UTF-8") : ""
 ok("no deprecated PageManager lookup remains", !endpointText.contains("pageManager.getPage("))

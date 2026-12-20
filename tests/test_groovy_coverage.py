@@ -18,11 +18,16 @@ TOOL = Path(__file__).resolve().parents[1] / "tools" / "groovy-coverage.py"
 JIRA_SOURCE = "// header\nclass Fp {}\nreturn 1\n/*\n * REST Endpoint\n */\n"
 
 
+@pytest.fixture(autouse=True)
+def plan(write_plan):
+    write_plan()
+
+
 def write_checkout(tmp_path, product, text):
     endpoint = tmp_path / product / f"{product}DCappFootprint.groovy"
     harness = endpoint.parent / "tests" / f"{product}DCappFootprint.tests.groovy"
     harness.parent.mkdir(parents=True, exist_ok=True)
-    endpoint.write_text(text, encoding="utf-8")
+    endpoint.write_text(text, encoding="utf-8", newline='\n')
     harness.write_text("assert true\n", encoding="utf-8")
     return harness
 
@@ -113,15 +118,39 @@ def test_import_does_not_run_command_line():
     assert callable(runpy.run_path(str(TOOL))["main"])
 
 
-def test_offline_runner_keeps_an_unexercised_branch(tmp_path):
+def test_original_and_shared_inputs_come_from_the_same_plan(tmp_path, monkeypatch, write_plan):
+    monkeypatch.chdir(tmp_path)
+    write_checkout(tmp_path, 'jira', JIRA_SOURCE)
+    shared = 'shared/Counter.groovy'
+    Path(shared).parent.mkdir()
+    Path(shared).write_bytes(b'class Counter {}\n')
+    write_plan(**{'jiraDCappFootprint.groovy': ['jira/jiraDCappFootprint.groovy', shared]})
+    assert invoke('original', 'jira').stdout == JIRA_SOURCE + 'class Counter {}\n'
+    assert invoke('shared').stdout == shared + '\n'
+    assert (result := invoke('cut', 'jira')).returncode == 2
+    assert 'crosses the offline cut boundary' in result.stderr
+    Path('jira/jiraDCappFootprint.groovy').write_bytes(b'class Fp {}\n')
+    Path('jira/Tail.groovy').write_bytes(b'/*\n * REST Endpoint\n */\n')
+    write_plan(**{'jiraDCappFootprint.groovy': ['jira/jiraDCappFootprint.groovy', shared, 'jira/Tail.groovy']})
+    cut = invoke('cut', 'jira')
+    assert cut.stdout.splitlines() == ['class Fp {}', '', '', '', '', 'assert true']
+    result = invoke('report-shared', report=(
+        '<report><package><sourcefile name="Counter.groovy">'
+        '<line nr="1" ci="1" mb="1" cb="1"/></sourcefile></package></report>'))
+    file = ET.fromstring(result.stdout)
+    assert file.get('path') == shared
+    assert file[0].attrib == {'lineNumber': '1', 'covered': 'true', 'branchesToCover': '2', 'coveredBranches': '1'}
+
+
+def test_offline_runner_keeps_an_unexercised_branch_and_unions_shared_probes(tmp_path, write_plan):
     agent = os.getenv("JACOCO_AGENT_JAR", "")
     cli = os.getenv("JACOCO_CLI_JAR", "")
     if not (os.getenv("GROOVY_CP") and agent and cli):
         pytest.skip("requires the offline Groovy and JaCoCo toolchain")
 
     tools = tmp_path / "tools"
-    tools.mkdir()
     shutil.copy2(TOOL, tools)
+    shutil.copy2(TOOL.with_name('standalone-bootstrap.py'), tools)
     body = dedent("""\
         class Probe {
             static String classify(int count) {
@@ -139,7 +168,19 @@ def test_offline_runner_keeps_an_unexercised_branch(tmp_path):
     }
     for product, source in sources.items():
         harness = write_checkout(tmp_path, product, source)
-        harness.write_text("assert Probe.classify(1) == 'present'\n", encoding="utf-8")
+        extra = "assert SharedProbe.classify(1) == 'present'" if product == 'jira' else (
+            "assert SharedProbe.classify(0) == 'absent'")
+        harness.write_text("assert Probe.classify(1) == 'present'\n" + extra + '\n', encoding="utf-8")
+        local = tmp_path / product / f'{product}DCappFootprint.groovy'
+        before, after = source.split(body, 1)
+        local.write_bytes(before.encode())
+        (local.parent / 'Tail.groovy').write_bytes((body + after).encode())
+    shared = tmp_path / 'shared/SharedProbe.groovy'
+    shared.parent.mkdir()
+    shared.write_bytes(body.replace('class Probe', 'class SharedProbe').encode())
+    write_plan(**{f'{p}DCappFootprint.groovy': [f'{p}/{p}DCappFootprint.groovy',
+                                               'shared/SharedProbe.groovy', f'{p}/Tail.groovy']
+                  for p in sources})
 
     report = tmp_path / "sonar.xml"
     subprocess.run(
@@ -148,10 +189,10 @@ def test_offline_runner_keeps_an_unexercised_branch(tmp_path):
         cwd=tmp_path, check=True, timeout=60,
     )
     files = {node.get("path"): node for node in ET.parse(report).findall("file")}
-    for product, source in sources.items():
-        file = files[f"{product}/{product}DCappFootprint.groovy"]
-        condition = source.splitlines().index("        if (count > 0) {") + 1
-        absent = source.splitlines().index("        return 'absent'") + 1
+    condition = body.splitlines().index("        if (count > 0) {") + 1
+    absent = body.splitlines().index("        return 'absent'") + 1
+    for product in sources:
+        file = files[f"{product}/Tail.groovy"]
         branches = file.find(f"lineToCover[@lineNumber='{condition}']")
         assert branches is not None
         # For Groovy 3.0.21, indy emits one comparison and one jump on its
@@ -159,3 +200,6 @@ def test_offline_runner_keeps_an_unexercised_branch(tmp_path):
         assert (branches.get("branchesToCover"), branches.get("coveredBranches")) == ("4", "2")
         missed_return = file.find(f"lineToCover[@lineNumber='{absent}']")
         assert missed_return is not None and missed_return.get("covered") == "false"
+    union = files['shared/SharedProbe.groovy'].find(f"lineToCover[@lineNumber='{condition}']")
+    assert union is not None
+    assert (union.get('branchesToCover'), union.get('coveredBranches')) == ('4', '4')

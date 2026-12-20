@@ -15,23 +15,24 @@ version() {
     printf '%s' "$values"
 }
 
-jira=jira/jiraDCappFootprint.groovy
-confluence=confluence/confluenceDCappFootprint.groovy
-probe=confluence/tools/scriptRunnerRegistryProbe.groovy
-jira_version=$(version "$jira")
-confluence_version=$(version "$confluence")
-probe_version=$(version "$probe")
-python3 tools/readme-version-lockstep.py README.md "$jira_version" "$confluence_version"
-git diff --exit-code -- README.md
+jira=jiraDCappFootprint.groovy
+confluence=confluenceDCappFootprint.groovy
+probe=scriptRunnerRegistryProbe.groovy
+# Independently compare checkout assembly with the tagged canonical tree.
+mkdir "$scratch/tagged"
+git -c core.autocrlf=false -c core.eol=lf archive "$commit" | tar -xf - -C "$scratch/tagged"
 python3 tools/standalone-bootstrap.py . "$scratch/assembled"
-python3 tools/standalone-bootstrap.py . "$scratch/repeat"
+python3 "$scratch/tagged/tools/standalone-bootstrap.py" "$scratch/tagged" "$scratch/repeat"
 diff -r "$scratch/assembled" "$scratch/repeat"
+jira_version=$(version "$scratch/assembled/$jira")
+confluence_version=$(version "$scratch/assembled/$confluence")
+probe_version=$(version "$scratch/assembled/$probe")
+python3 "$scratch/tagged/tools/readme-version-lockstep.py" "$scratch/tagged/README.md" "$jira_version" "$confluence_version"
+git diff --exit-code "$commit" -- README.md
 output="$scratch/bundle"
 mkdir "$output"
-for path in "$jira" "$confluence" "$probe"; do
-    asset="$scratch/assembled/${path##*/}"
-    git show "$commit:$path" | cmp - "$asset"
-    cp "$asset" "$output/"
+for name in "$jira" "$confluence" "$probe"; do
+    cp "$scratch/assembled/$name" "$output/"
 done
 printf 'bundle=%s\ncommit=%s\n%s=%s\n%s=%s\n%s=%s\n' "$tag" "$commit" \
     "${jira##*/}" "$jira_version" "${confluence##*/}" "$confluence_version" \

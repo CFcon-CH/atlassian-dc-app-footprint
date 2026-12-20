@@ -118,36 +118,22 @@ a change to any of those.
 
 ## Requirements
 
-A JDK and a Groovy 3 jar. Nothing else, no Maven build, no Confluence, no ScriptRunner.
+A JDK, Python 3 and a Groovy 3 jar. No Maven build, no Confluence, no ScriptRunner.
 
 Download the jar from Maven Central if you do not already have one, for example
 `groovy-3.0.21.jar` from `org/codehaus/groovy/groovy/3.0.21/`.
 
 ## Running the suite
 
-The helper classes are cut out of the endpoint file, so the tests always run against the
-shipped source rather than a copy that can drift. Two ranges are cut, because `Analyzer`
-sits between them and is excluded. The two regex imports are prepended because the cut
-starts below the import block while `PageExport` needs them.
+From the repository root, build the offline cut and its full source from the same assembly plan:
 
 ```bash
-cd confluence/tests
-
-F=../confluenceDCappFootprint.groovy
-A_START=$(grep -n '^class Cfp {' "$F" | cut -d: -f1)
-A_END=$(( $(grep -n '^class Analyzer {' "$F" | cut -d: -f1) - 1 ))
-B_START=$(grep -n '^class DecisionRead {' "$F" | cut -d: -f1)
-B_END=$(( $(grep -n '^appFootprint(' "$F" | head -1 | cut -d: -f1) - 1 ))
-
-{ echo 'import java.util.regex.Matcher'
-  echo 'import java.util.regex.Pattern'
-  sed -n "${A_START},${A_END}p" "$F"
-  sed -n "${B_START},${B_END}p" "$F"
-  cat confluenceDCappFootprint.tests.groovy
-} > /tmp/conf_testsuite.groovy
-
-GROOVY=/path/to/groovy-3.0.21.jar
-java -Xmx2g -Dfile.encoding=UTF-8 -cp "$GROOVY" groovy.ui.GroovyMain /tmp/conf_testsuite.groovy
+work=$(mktemp -d)
+GROOVY_CP=/path/to/groovy-3.0.21.jar
+python3 tools/groovy-coverage.py original confluence > "$work/confluenceDCappFootprint.groovy"
+python3 tools/groovy-stc-ratchet.py source confluence > "$work/Suite.groovy"
+java -Xmx2g -Dfile.encoding=UTF-8 -Dfootprint.source="$work/confluenceDCappFootprint.groovy" \
+     -cp "$GROOVY_CP" groovy.ui.GroovyMain "$work/Suite.groovy"
 ```
 
 A green run reports the red-before-green measurement and ends with `ALL TESTS PASSED`.
@@ -158,8 +144,7 @@ The parse check compiles the whole endpoint file to the CONVERSION phase. That v
 syntax without resolving any Confluence symbol, so it runs anywhere:
 
 ```bash
-java -Dfile.encoding=UTF-8 -cp "$GROOVY" groovy.ui.GroovyMain \
-     ../../tools/parsecheck.groovy ../confluenceDCappFootprint.groovy
+GROOVY_CP="$GROOVY_CP" bash tools/parse-standalone.sh
 ```
 
 A green run prints `PARSE OK` followed by the parsed class names.
