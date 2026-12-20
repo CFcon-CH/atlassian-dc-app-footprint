@@ -1,8 +1,10 @@
 # Jira App Footprint: administrator guide
 
-This guide covers [jiraDCappFootprint.groovy](../jira/jiraDCappFootprint.groovy). It measures installed apps' Jira Data Center configuration and data reach to support migration, renewal, and removal reviews. A scan does not uninstall or change an app.
+This guide covers `jiraDCappFootprint.groovy`. It measures installed apps' Jira Data Center configuration and data reach to support migration, renewal, and removal reviews. A scan does not uninstall or change an app.
 
 ## Install and open
+
+For the standalone download, see [Installation](../README.md#installation).
 
 You need Jira Data Center, licensed ScriptRunner, and membership in `jira-administrators`. The script is neutral to the ScriptRunner 8/9 `javax` and 10+ `jakarta` REST namespaces. Put the Groovy file in the ScriptRunner script root. In **Administration > ScriptRunner > REST Endpoints**, create a **Custom endpoint** from the file and save it. Use a file, not an inline script, because the file exceeds the serialized inline limit.
 

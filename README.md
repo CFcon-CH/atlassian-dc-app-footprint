@@ -8,10 +8,10 @@ Neither tells you that app X owns 41 custom fields on 312 000 issues and is wire
 17 workflows, while app Y has been installed for four years and is referenced nowhere.
 These scripts measure that difference.
 
-| Script | Platform | Version |
+| Script | Platform | Source version |
 | --- | --- | --- |
-| [`jira/jiraDCappFootprint.groovy`](jira/jiraDCappFootprint.groovy) | Jira Data Center | 3.12 |
-| [`confluence/confluenceDCappFootprint.groovy`](confluence/confluenceDCappFootprint.groovy) | Confluence Data Center | 4.11 |
+| `jiraDCappFootprint.groovy` | Jira Data Center | 3.12 |
+| `confluenceDCappFootprint.groovy` | Confluence Data Center | 4.11 |
 
 Typical uses: app consolidation before a licence renewal, scoping a Cloud migration,
 building the removal-risk section of an audit report, or justifying to a budget owner
@@ -77,7 +77,16 @@ The Confluence script targets Confluence 10 with ScriptRunner 10 or newer
 
 ## Installation
 
-Install the script as a **file in your script root**, not as an inline script.
+Download the standalone `.groovy` file for your product from the latest published bundle:
+[Jira](https://github.com/CFcon-CH/atlassian-dc-app-footprint/releases/latest/download/jiraDCappFootprint.groovy),
+[Confluence](https://github.com/CFcon-CH/atlassian-dc-app-footprint/releases/latest/download/confluenceDCappFootprint.groovy),
+or the [Confluence registry probe](https://github.com/CFcon-CH/atlassian-dc-app-footprint/releases/latest/download/scriptRunnerRegistryProbe.groovy) if you need that diagnostic tool.
+For reproducible installs, choose a version on the [releases page](https://github.com/CFcon-CH/atlassian-dc-app-footprint/releases)
+and check the download against that release's `SHA256SUMS`. `SOURCES.txt` identifies
+its source commit and component versions. The source versions above describe this
+checkout and can be newer than the published bundle.
+
+Install the endpoint script as a **file in your script root**, not as an inline script.
 
 1. Put the `.groovy` file into your ScriptRunner script root.
 2. Go to **Administration > ScriptRunner > REST Endpoints**.
