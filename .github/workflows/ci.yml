@@ -71,22 +71,7 @@ jobs:
       # that can be verified off-instance. It does not prove the script runs.
       - name: Parse check
         run: |
-          set -euo pipefail
-          found=0
-          for f in jira/jiraDCappFootprint.groovy confluence/confluenceDCappFootprint.groovy \
-                   confluence/tools/scriptRunnerRegistryProbe.groovy; do
-            if [ -f "$f" ]; then
-              found=1
-              echo "::group::parse $f"
-              java -Dfile.encoding=UTF-8 -cp "$GROOVY_CP" groovy.ui.GroovyMain tools/parsecheck.groovy "$f"
-              echo "::endgroup::"
-            else
-              echo "::notice title=Not present::$f is not in the repository yet, parse check skipped."
-            fi
-          done
-          if [ "$found" -eq 0 ]; then
-            echo "::warning title=Nothing parsed::No endpoint file was present to check."
-          fi
+          bash tools/parse-standalone.sh
 
       # The parse check above never resolves a type. This step compiles the offline
       # cuts, endpoint plus test harness, and the Groovy tools under a global
