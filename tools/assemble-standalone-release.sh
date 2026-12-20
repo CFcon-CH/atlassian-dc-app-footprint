@@ -27,7 +27,9 @@ diff -r "$scratch/assembled" "$scratch/repeat"
 jira_version=$(version "$scratch/assembled/$jira")
 confluence_version=$(version "$scratch/assembled/$confluence")
 probe_version=$(version "$scratch/assembled/$probe")
+git show "$commit:README.md" > "$scratch/README.committed.md"
 python3 "$scratch/tagged/tools/readme-version-lockstep.py" "$scratch/tagged/README.md" "$jira_version" "$confluence_version"
+diff -u "$scratch/README.committed.md" "$scratch/tagged/README.md"
 git diff --exit-code "$commit" -- README.md
 output="$scratch/bundle"
 mkdir "$output"

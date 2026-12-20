@@ -34,8 +34,10 @@ a report is merely being rendered, is out of scope.
 ## Practical constraints
 
 Each deployed script is a single file and has no extra source dependencies at runtime.
-Edit the canonical units under `jira/src/`, `confluence/src/` and `shared/`; the ordered
-recipe in `tools/standalone-plan.json` assembles them and records a source origin per line.
+Edit the canonical units listed in `tools/standalone-plan.json`; that ordered recipe
+assembles them and records a source origin per line. The Jira and Confluence files at
+their historical endpoint paths are now source fragments, **not installable scripts**.
+Use the published release assets for installation.
 Do not commit a generated standalone script. CI builds and checks the exact release
 bytes; an intentional change to those bytes must update the frozen hashes after checking
 the behavior and the complete artifact diff.

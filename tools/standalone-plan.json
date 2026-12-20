@@ -7,7 +7,7 @@
     "jira/src/ImpactAndReport.groovy",
     "shared/DecisionRead.groovy",
     "shared/ExportOutcome.groovy",
-    "jira/src/PageExportAndEndpoint.groovy"
+    "jira/jiraDCappFootprint.groovy"
   ],
   "confluenceDCappFootprint.groovy": [
     "confluence/src/Utilities.groovy",
@@ -17,9 +17,9 @@
     "confluence/src/ImpactAndPlatform.groovy",
     "shared/DecisionRead.groovy",
     "shared/ExportOutcome.groovy",
-    "confluence/src/PageExportAndEndpoint.groovy"
+    "confluence/confluenceDCappFootprint.groovy"
   ],
   "scriptRunnerRegistryProbe.groovy": [
-    "confluence/src/RegistryProbe.groovy"
+    "confluence/tools/scriptRunnerRegistryProbe.groovy"
   ]
 }

@@ -481,6 +481,25 @@ def test_scope_reports_shared_line_when_any_consumer_is_unchecked(repo, write_pl
     assert result.lines == [change(path, 2), change(path, 5), deletion(path, 'old line 2'), summary(3, 3, 0)]
 
 
+@pytest.mark.parametrize(('product', 'path', 'head', 'tail', 'outside'), [
+    ('jira', ENDPOINT, 'import x\nclass Fp {\n    int a\n}\n',
+     '/*\n * REST Endpoint\n */\ndef live = 1\n', 'old line 1'),
+    ('confluence', CONFLUENCE, CONFLUENCE_ENDPOINT.split('class DecisionRead')[0],
+     'class DecisionRead {\n}\n/*\n * Endpoint\n */\n', 'old lines 5–6'),
+])
+def test_scope_uses_legacy_preimage_when_endpoint_path_becomes_a_tail(
+        repo, write_plan, product, path, head, tail, outside):
+    assert Path(path).read_text(encoding='utf-8') == head + tail
+    prefix = f'{product}/src/Prefix.groovy'
+    write(prefix, head)
+    write(path, tail)
+    write_plan(**{Path(path).name: [prefix, path]})
+    result = ci_scope()
+    assert result.returncode == 1, result.stderr
+    assert deletion(path, outside) in result.lines
+    assert result.lines[-1].startswith('Groovy scope:')
+
+
 def test_scope_passes_a_deletion_inside_the_units(repo):
     write(ENDPOINT, JIRA_ENDPOINT.replace("    int a\n", "    int a\n\n    int b\n\n"))
     commit()
