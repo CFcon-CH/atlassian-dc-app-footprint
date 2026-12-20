@@ -31,6 +31,15 @@ def test_exact_release_is_assembled_from_canonical_inputs_only(tmp_path):
         'ImpactPolicy', 'ImpactDimension', 'ImpactAssessment', 'DecisionRead', 'ExportOutcome',
     )}
     assert not shared[2]
-    assert not (ROOT / 'jira/jiraDCappFootprint.groovy').exists()
-    assert not (ROOT / 'confluence/confluenceDCappFootprint.groovy').exists()
-    assert not (ROOT / 'confluence/tools/scriptRunnerRegistryProbe.groovy').exists()
+
+
+def test_legacy_endpoint_paths_are_canonical_tails_not_deployable_copies():
+    plan = json.loads((ROOT / 'tools/standalone-plan.json').read_bytes())
+    for product in ('jira', 'confluence'):
+        name = f'{product}DCappFootprint.groovy'
+        tail = f'{product}/{name}'
+        assert plan[name][-1] == tail
+        assert len(plan[name]) > 1
+        assert sha256((ROOT / tail).read_bytes()).hexdigest() != FROZEN[name]
+    probe = 'scriptRunnerRegistryProbe.groovy'
+    assert plan[probe] == [f'confluence/tools/{probe}']

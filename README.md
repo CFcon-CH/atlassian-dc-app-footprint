@@ -84,7 +84,8 @@ or the [Confluence registry probe](https://github.com/CFcon-CH/atlassian-dc-app-
 For reproducible installs, choose a version on the [releases page](https://github.com/CFcon-CH/atlassian-dc-app-footprint/releases)
 and check the download against that release's `SHA256SUMS`. `SOURCES.txt` identifies
 its source commit and component versions. The source versions above describe this
-checkout and can be newer than the published bundle.
+checkout and can be newer than the published bundle. Do not install the endpoint source
+fragments from the repository tree; only the assembled scripts are standalone.
 
 Install the endpoint script as a **file in your script root**, not as an inline script.
 

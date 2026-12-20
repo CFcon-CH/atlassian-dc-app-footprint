@@ -68,11 +68,13 @@ class RatchetError(Exception):
 COVERAGE_TOOL = Path(__file__).with_name('groovy-coverage.py')
 
 
-def product_cut(product, overrides=None):
+def product_cut(product, overrides=None, *, standalone=None):
     # Same canonical inputs and boundary as coverage, with shared units in place
     # so the existing typecheck compiles both product contexts.
     coverage = run_path(str(COVERAGE_TOOL))
     try:
+        if standalone is not None:
+            return standalone, coverage['cut_lines'](product, standalone), []
         lines, origins = coverage['product_source'](product, overrides)
         return lines, coverage['cut_lines'](product, lines), origins
     except ValueError as error:
@@ -267,7 +269,17 @@ def removed_outside(change, product_paths, checked):
     lines = blob.stdout.decode("utf-8").splitlines()
     if max(change.removed) > len(lines) or min(change.removed) < 1:
         raise RatchetError(f"diff: removed lines out of range for {change.old}")
-    states = product_line_states({change.old: blob.stdout})[change.old]
+    # A former standalone at the retained endpoint path has its own complete
+    # cut. Splicing it into the new recipe would duplicate the cut's markers.
+    legacy = {
+        PRODUCT_UNITS['jira'][0].as_posix(): ('jira', 'class Fp {'),
+        PRODUCT_UNITS['confluence'][0].as_posix(): ('confluence', 'class Cfp {'),
+    }
+    if change.old in legacy and legacy[change.old][1] in lines:
+        original, compiled, _ = product_cut(legacy[change.old][0], standalone=lines)
+        states = file_states(original, compiled)
+    else:
+        states = product_line_states({change.old: blob.stdout})[change.old]
     return sorted(number for number in change.removed if line_outside(states, number))
 
 
