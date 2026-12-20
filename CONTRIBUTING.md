@@ -33,10 +33,12 @@ a report is merely being rendered, is out of scope.
 
 ## Practical constraints
 
-Each script is a single file, because a ScriptRunner custom endpoint is pasted as one
-file. That rules out the obvious refactor of splitting it into modules. Helper classes
-live in the same file and are deliberately kept free of Jira and Confluence types so they
-stay testable offline.
+Each deployed script is a single file and has no extra source dependencies at runtime.
+Edit the canonical units under `jira/src/`, `confluence/src/` and `shared/`; the ordered
+recipe in `tools/standalone-plan.json` assembles them and records a source origin per line.
+Do not commit a generated standalone script. CI builds and checks the exact release
+bytes; an intentional change to those bytes must update the frozen hashes after checking
+the behavior and the complete artifact diff.
 
 Keep the Jira script **javax / jakarta neutral**. It must not gain a `javax.*` or
 `jakarta.*` import. The JAX-RS `Response` class is resolved at runtime for exactly this
@@ -50,8 +52,7 @@ Keep comments and identifiers in English.
    errors without needing Jira or Confluence on the classpath:
 
    ```bash
-   java -Dfile.encoding=UTF-8 -cp groovy-3.0.21.jar groovy.ui.GroovyMain \
-        tools/parsecheck.groovy jira/jiraDCappFootprint.groovy
+   GROOVY_CP=/path/to/groovy-3.0.21.jar bash tools/parse-standalone.sh
    ```
 
    A green run prints `PARSE OK`.
@@ -77,10 +78,11 @@ agent and CLI, run from the repository root:
 bash tools/run-groovy-coverage.sh "$(mktemp -d)" /path/to/agent.jar /path/to/cli.jar groovy-coverage.xml
 ```
 
-The offline cut retains the original endpoint basenames and line numbers. It blanks
-platform-dependent sections and appends the existing test harness past the end of
-production source. The generic Sonar report retains both covered and missed lines
-and branches from the compiled helper sections only. It does not measure the
+The offline cut retains the assembled endpoint basenames and line numbers. It blanks
+platform-dependent sections and appends the test harness after the production source.
+Shared classes are compiled once, loaded by both suites, and reported once after
+unioning their raw JaCoCo probes. The generic Sonar report maps both covered and missed
+lines and branches to the canonical units. It does not measure the
 Atlassian-dependent parts of the endpoints or the registry probe; those still need
 platform tests. No production source is excluded from Sonar analysis.
 
@@ -111,8 +113,10 @@ colliding positions runs first; the gate fails unless all four are reported.
 The existing code still has static type check errors, mostly dynamic access on
 `Object`, maps and test doubles. They are listed in `tools/groovy-stc-baseline.txt`,
 frozen at commit 3e7abde. The gate fails on every error that is not in that list. It
-compares errors as a multiset keyed by original file and compiler message, without
-line or column, so a fixed error cannot hide a new one.
+compares errors as a multiset keyed by source identity and compiler message, without
+line or column, so a fixed error cannot hide a new one. Product-only fragments retain
+the original endpoint keys from the baseline; shared units use their canonical paths
+and cannot inherit the product-specific allowances.
 
 The live endpoint blocks, the Confluence `Analyzer`, `Db` and `MacroCatalog` classes
 and the registry probe need the Jira, Confluence and ScriptRunner APIs, which CI does

@@ -1437,10 +1437,7 @@ ImpactAssessment withoutIssueCounts = ImpactAnalyzer.assessJira(
 ok("turning off counts omits issue reach rather than publishing a zero",
     !withoutIssueCounts.dimensions.any { ImpactDimension d -> d.key == "impactedIssues" })
 
-File endpointSource = new File("jira/jiraDCappFootprint.groovy")
-if (!endpointSource.isFile()) {
-    endpointSource = new File("../jiraDCappFootprint.groovy")
-}
+File endpointSource = new File(System.getProperty("footprint.source"))
 ok("Jira impact contract can read the endpoint source", endpointSource.isFile())
 String endpointText = endpointSource.isFile() ? endpointSource.getText("UTF-8") : ""
 [

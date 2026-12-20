@@ -63,11 +63,12 @@ def compiler_log(*blocks):
 
 
 @pytest.fixture
-def checkout(tmp_path, monkeypatch):
+def checkout(tmp_path, monkeypatch, write_plan):
+    write_plan()
     for name, text in FILES.items():
         path = tmp_path / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding="utf-8", newline='\n')
     monkeypatch.chdir(tmp_path)
     return tmp_path
 
@@ -145,6 +146,17 @@ def test_keys_of_a_clean_compilation_are_empty(checkout):
     assert (invoke("keys", "jira").returncode, invoke("keys", "jira").stdout) == (0, "")
 
 
+def test_diagnostics_in_shared_sources_cannot_inherit_a_product_allowance(checkout, write_plan):
+    path = 'shared/Shared.groovy'
+    write(path, 'class Shared {\n    int feature\n}\n')
+    before, after = JIRA_ENDPOINT.split('/*\n', 1)
+    write(ENDPOINT, before)
+    write('jira/Tail.groovy', '/*\n' + after)
+    write_plan(**{'jiraDCappFootprint.groovy': [ENDPOINT, path, 'jira/Tail.groovy']})
+    result = invoke('keys', 'jira', '--failed', stdin=compiler_log(error_block(6, 'known message')))
+    assert result.stdout == f'{path}\tknown message\n'
+
+
 def test_keys_refuse_an_error_past_the_end_of_the_unit(checkout):
     result = invoke("keys", "jira", "--failed", stdin=compiler_log(error_block(11, "a")))
     assert result.returncode == 2
@@ -170,7 +182,8 @@ def test_keys_ignore_lines_that_only_resemble_a_position(checkout, line):
     assert (result.returncode, result.stdout) == (0, "")
 
 
-def test_keys_report_a_missing_endpoint(tmp_path, monkeypatch):
+def test_keys_report_a_missing_endpoint(tmp_path, monkeypatch, write_plan):
+    write_plan()
     monkeypatch.chdir(tmp_path)
     result = invoke("keys", "jira")
     assert result.returncode == 2
@@ -451,6 +464,21 @@ def test_scope_reports_a_deletion_in_a_file_of_no_unit(repo):
     result = ci_scope()
     assert result.returncode == 1
     assert result.lines == [deletion(PROBE_FILE, "old line 2"), summary(1, 1, 0)]
+
+
+def test_scope_reports_shared_line_when_any_consumer_is_unchecked(repo, write_plan):
+    path = 'shared/Shared.groovy'
+    write(path, '\n// common\nclass Shared {\n    int count\n}\n')
+    jira, tail = JIRA_ENDPOINT.split('/*\n', 1)
+    write(ENDPOINT, jira)
+    write('jira/Tail.groovy', '/*\n' + tail)
+    write_plan(**{'jiraDCappFootprint.groovy': [ENDPOINT, path, 'jira/Tail.groovy'],
+                  'confluenceDCappFootprint.groovy': [path, CONFLUENCE]})
+    commit()
+    write(path, '\n// comment\nclass Shared {\n    int count\n    int second\n}\n')
+    result = ci_scope()
+    assert result.returncode == 1
+    assert result.lines == [change(path, 2), change(path, 5), deletion(path, 'old line 2'), summary(3, 3, 0)]
 
 
 def test_scope_passes_a_deletion_inside_the_units(repo):

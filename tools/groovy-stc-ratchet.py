@@ -53,7 +53,6 @@ TOOL_UNITS = {
     "typechecked-config": (Path("tools/typechecked-config.groovy"),),
 }
 UNITS = {**PRODUCT_UNITS, **TOOL_UNITS}
-PARTIAL_UNITS = {paths[0].as_posix(): unit for unit, paths in PRODUCT_UNITS.items()}
 PROBE = "probe"
 # Positions whose stock Groovy 3 keys collide: (3, 47) and (5, 47) both give
 # 1 << 63, (8, 45) and (16, 44) both give 0. Stock @TypeChecked reports two errors.
@@ -66,22 +65,36 @@ class RatchetError(Exception):
     pass
 
 
-def cut_lines(product, lines):
-    # The coverage job's own cut, so both gates compile the same code.
-    coverage = run_path(str(Path(__file__).with_name("groovy-coverage.py")))
+COVERAGE_TOOL = Path(__file__).with_name('groovy-coverage.py')
+
+
+def product_cut(product, overrides=None):
+    # Same canonical inputs and boundary as coverage, with shared units in place
+    # so the existing typecheck compiles both product contexts.
+    coverage = run_path(str(COVERAGE_TOOL))
     try:
-        return coverage["cut_lines"](product, lines)
+        lines, origins = coverage['product_source'](product, overrides)
+        return lines, coverage['cut_lines'](product, lines), origins
     except ValueError as error:
         raise RatchetError(f"{product}: {error}") from error
 
 
-def unit_files(unit):
-    """Return (file, lines compiled) for each file of a unit, in source order."""
-    files = []
-    for index, path in enumerate(UNITS[unit]):
-        lines = path.read_text(encoding="utf-8").splitlines()
-        files.append((path, cut_lines(unit, lines) if unit in PRODUCT_UNITS and index == 0 else lines))
-    return files
+def unit_source(unit):
+    """Return the compiler input and one diagnostic owner per line."""
+    paths = UNITS[unit]
+    lines, owners = [], []
+    if unit in PRODUCT_UNITS:
+        endpoint, *paths = paths
+        _, cut, origins = product_cut(unit)
+        lines.extend(cut)
+        # Keep pre-cutover diagnostic keys for product-specific code; shared
+        # source starts with no allowance from either product baseline.
+        owners.extend(path if path.startswith('shared/') else endpoint.as_posix() for path, _ in origins)
+    for path in paths:
+        part = path.read_text(encoding='utf-8').splitlines()
+        lines.extend(part)
+        owners.extend([path.as_posix()] * len(part))
+    return lines, owners
 
 
 def probe_source():
@@ -97,7 +110,8 @@ def probe_source():
 def source(unit):
     if unit == PROBE:
         return "\n".join(probe_source()) + "\n"
-    return "".join("\n".join(lines) + "\n" for _, lines in unit_files(unit))
+    lines, _ = unit_source(unit)
+    return '\n'.join(lines) + '\n'
 
 
 def position(line):
@@ -143,16 +157,12 @@ def extract(unit, log, failed):
 
 def keys(unit, log, failed):
     """Return the sorted keys of a unit's compiler log, mapped to the original files."""
-    ends, end = [], 0
-    for path, lines in unit_files(unit):
-        end += len(lines)
-        ends.append((end, path.as_posix()))
+    _, owners = unit_source(unit)
     found = []
     for line, _, message in extract(unit, log, failed):
-        owner = next((path for last, path in ends if line <= last), None)
-        if owner is None:
+        if not 0 < line <= len(owners):
             raise RatchetError(f"{unit}: error at line {line} is past the end of the unit")
-        found.append(f"{owner}\t{message}")
+        found.append(f"{owners[line - 1]}\t{message}")
     return sorted(found)
 
 
@@ -211,16 +221,28 @@ def file_states(original, compiled):
     return [bool(kept.strip()) if line.strip() else None for line, kept in zip(original, compiled)]
 
 
+def product_line_states(overrides=None):
+    states = {}
+    for unit in PRODUCT_UNITS:
+        original, compiled, origins = product_cut(unit, overrides)
+        for (path, number), state in zip(origins, file_states(original, compiled), strict=True):
+            rows = states.setdefault(path, [])
+            if number > len(rows):
+                rows.append(state)
+            elif state is False:
+                rows[number - 1] = False
+    return states
+
+
 def line_states():
     """Return, for each file of a unit, whether each of its lines is type-checked.
 
     A blank line is None: it is neutral wherever it is, as it cannot add a type error.
     """
-    states = {}
-    for unit in UNITS:
-        for path, compiled in unit_files(unit):
-            original = path.read_text(encoding="utf-8").splitlines()
-            states[path.as_posix()] = file_states(original, compiled)
+    states = product_line_states()
+    for path in [paths[-1] for paths in UNITS.values()]:
+        lines = path.read_text(encoding='utf-8').splitlines()
+        states[path.as_posix()] = file_states(lines, lines)
     return states
 
 
@@ -229,12 +251,11 @@ def line_outside(states, number):
     return not states or not 0 < number <= len(states) or states[number - 1] is False
 
 
-def removed_outside(change, checked):
+def removed_outside(change, product_paths, checked):
     """Classify deletions against the preimage, not the neighbors of the new gap."""
     if change.kind == "copied" or not change.removed:
         return []
-    unit = PARTIAL_UNITS.get(change.old)
-    if unit is None:
+    if change.old not in product_paths:
         return [] if change.old in checked else sorted(change.removed)
     # The ordinary Git diff's index line names a blob in this checkout's object
     # store. This also works with CI's shallow checkout and needs no second tree.
@@ -246,7 +267,7 @@ def removed_outside(change, checked):
     lines = blob.stdout.decode("utf-8").splitlines()
     if max(change.removed) > len(lines) or min(change.removed) < 1:
         raise RatchetError(f"diff: removed lines out of range for {change.old}")
-    states = file_states(lines, cut_lines(unit, lines))
+    states = product_line_states({change.old: blob.stdout})[change.old]
     return sorted(number for number in change.removed if line_outside(states, number))
 
 
@@ -426,6 +447,7 @@ def runs(numbers):
 
 def scope(diff, out):
     units, outside, total, files = line_states(), 0, 0, 0
+    product_paths = units.keys() - {paths[-1].as_posix() for paths in UNITS.values()}
     changes = [change for change in parse_diff(diff)
                if any(path and path.endswith(".groovy") for path in (change.old, change.new))]
     for change in sorted(changes, key=lambda change: (change.new or change.old, change.old or "")):
@@ -438,7 +460,7 @@ def scope(diff, out):
             continue
         states, path = units.get(change.new), escape(change.new, True)
         lines = sorted(number for number in change.added if line_outside(states, number))
-        removed = removed_outside(change, units)
+        removed = removed_outside(change, product_paths, units)
         total += len(change.added) + (len(change.removed) if change.kind != "copied" else 0)
         outside += len(lines) + len(removed)
         for first, last in runs(lines):

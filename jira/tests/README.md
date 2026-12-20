@@ -175,28 +175,22 @@ outside the walk; their descriptor form has not been verified.
 
 ## Requirements
 
-A JDK and a Groovy 3 jar. Nothing else, no Maven build, no Jira, no ScriptRunner.
+A JDK, Python 3 and a Groovy 3 jar. No Maven build, no Jira, no ScriptRunner.
 
 Download the jar from Maven Central if you do not already have one, for example
 `groovy-3.0.21.jar` from `org/codehaus/groovy/groovy/3.0.21/`.
 
 ## Running the suite
 
-The helper classes are cut out of the endpoint file, so the tests always run against the
-shipped source rather than a copy that can drift. The boundaries are derived with `grep`
-rather than hard-coded, because the file keeps growing.
+From the repository root, build the offline cut and its full source from the same assembly plan:
 
 ```bash
-cd jira/tests
-
-F=../jiraDCappFootprint.groovy
-START=$(grep -n '^class Fp {' "$F" | cut -d: -f1)
-END=$(( $(grep -n '^ \* REST Endpoint$' "$F" | cut -d: -f1) - 2 ))
-sed -n "${START},${END}p" "$F" > /tmp/classes.groovy
-cat /tmp/classes.groovy jiraDCappFootprint.tests.groovy > /tmp/testsuite.groovy
-
-GROOVY=/path/to/groovy-3.0.21.jar
-java -Xmx2g -Dfile.encoding=UTF-8 -cp "$GROOVY" groovy.ui.GroovyMain /tmp/testsuite.groovy
+work=$(mktemp -d)
+GROOVY_CP=/path/to/groovy-3.0.21.jar
+python3 tools/groovy-coverage.py original jira > "$work/jiraDCappFootprint.groovy"
+python3 tools/groovy-stc-ratchet.py source jira > "$work/Suite.groovy"
+java -Xmx2g -Dfile.encoding=UTF-8 -Dfootprint.source="$work/jiraDCappFootprint.groovy" \
+     -cp "$GROOVY_CP" groovy.ui.GroovyMain "$work/Suite.groovy"
 ```
 
 A green run reports the red-before-green measurement and ends with `ALL TESTS PASSED`.
@@ -207,8 +201,7 @@ The parse check compiles the whole endpoint file to the CONVERSION phase. That v
 syntax without resolving any Jira symbol, so it runs anywhere:
 
 ```bash
-java -Dfile.encoding=UTF-8 -cp "$GROOVY" groovy.ui.GroovyMain \
-     ../../tools/parsecheck.groovy ../jiraDCappFootprint.groovy
+GROOVY_CP="$GROOVY_CP" bash tools/parse-standalone.sh
 ```
 
 A green run prints `PARSE OK` followed by the parsed class names.
