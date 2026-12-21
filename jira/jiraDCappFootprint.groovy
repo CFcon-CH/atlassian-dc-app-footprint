@@ -4719,13 +4719,8 @@ appFootprint(
 
     /* ---- Page export: validate --------------------------------------------- */
 
-    Map<String, Object> options = PageExport.sub(request, "options")
-
-    String spaceKey = PageExport.str(request, "spaceKey", "")
-    String title = PageExport.str(request, "title", "")
-    String parentRaw = PageExport.str(request, "parentPageId", "").trim()
-    String parentTitleRaw = PageExport.str(request, "parentTitle", "").trim()
-    Locale numberLocale = PageExport.exportNumberLocale(options)
+    PageExportInput exportInput = PageExport.exportInput(request)
+    String spaceKey = exportInput.spaceKey
 
     if (spaceKey.isEmpty()) {
         return refuse(400, "validate", "No space was selected.")
@@ -4735,10 +4730,14 @@ appFootprint(
         return refuse(400, "validate", "The space key \"" + spaceKey + "\" cannot be used: " + spaceProblem +
             ". Nothing is written.")
     }
-    String validationProblem = PageExport.exportProblem(title, parentRaw, parentTitleRaw, request)
+    String validationProblem = PageExport.exportProblem(exportInput.title, exportInput.parentId, exportInput.parentTitle, request)
     if (!validationProblem.isEmpty()) {
         return refuse(400, "validate", validationProblem)
     }
+    String title = exportInput.title
+    String parentRaw = exportInput.parentId
+    String parentTitleRaw = exportInput.parentTitle
+    Locale numberLocale = exportInput.numberLocale
 
     /* ---- Application link -------------------------------------------------- */
 
