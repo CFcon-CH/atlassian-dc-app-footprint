@@ -4059,6 +4059,10 @@ ok("no fixture step failed: " + op1602SetupFailures, op1602SetupFailures.isEmpty
 }
 op1602Section.call()
 
+check("Jira payload copy accepts a null map", PageExport.copyMap(null), [:])
+check("export number fallback also handles values just outside the long range",
+    PageExport.lng([duration: '9223372036854775808'], 'duration'), 0L)
+
 /* ---- result --------------------------------------------------------------- */
 
 println "PASSED: " + passed
