@@ -97,7 +97,8 @@ class MacroFootprint {
 
     private static Map<String, Integer> buildTypeCounts(Map<String, String> values) {
         Map<String, Integer> counts = new HashMap<String, Integer>()
-        for (String raw : values.values()) {
+        for (Iterator<String> rawIterator = values.values().iterator(); rawIterator.hasNext(); ) {
+            String raw = rawIterator.next()
             String type = raw == null || raw.trim().isEmpty() ? "unknown" : raw
             Integer seen = counts.get(type)
             counts.put(type, seen == null ? 1 : seen + 1)
@@ -111,7 +112,8 @@ class MacroFootprint {
             return a.getKey().compareToIgnoreCase(b.getKey())
         }
         Map<String, Integer> result = new LinkedHashMap<String, Integer>()
-        for (Map.Entry<String, Integer> entry : entries) {
+        for (Iterator<Map.Entry<String, Integer>> entryIterator = entries.iterator(); entryIterator.hasNext(); ) {
+            Map.Entry<String, Integer> entry = entryIterator.next()
             result.put(entry.getKey(), entry.getValue())
         }
         return result
@@ -215,7 +217,8 @@ class AppFootprint {
         categoryCounts.clear()
         Map<String, Integer> byType = new HashMap<String, Integer>()
 
-        for (ExtensionModuleInfo module : modules) {
+        for (Iterator<ExtensionModuleInfo> moduleIterator = modules.iterator(); moduleIterator.hasNext(); ) {
+            ExtensionModuleInfo module = moduleIterator.next()
             if (module.enabled == Boolean.TRUE) {
                 enabledModuleCount++
                 Integer cat = categoryCounts.get(module.category)
@@ -234,7 +237,8 @@ class AppFootprint {
             return a.getKey().compareToIgnoreCase(b.getKey())
         }
         moduleTypeCounts = new LinkedHashMap<String, Integer>()
-        for (Map.Entry<String, Integer> entry : typeEntries) {
+        for (Iterator<Map.Entry<String, Integer>> entryIterator = typeEntries.iterator(); entryIterator.hasNext(); ) {
+            Map.Entry<String, Integer> entry = entryIterator.next()
             moduleTypeCounts.put(entry.getKey(), entry.getValue())
         }
 
@@ -254,7 +258,8 @@ class AppFootprint {
         diagnosticCount = diagnostics.size()
         observationCount = observations.size()
 
-        for (MacroFootprint macro : macros) {
+        for (Iterator<MacroFootprint> macroIterator = macros.iterator(); macroIterator.hasNext(); ) {
+            MacroFootprint macro = macroIterator.next()
             if (macro.moduleEnabled == Boolean.TRUE) {
                 enabledMacroCount++
             }
@@ -303,7 +308,8 @@ class AppFootprint {
              * on its own leaves the administrator no way to tell a real gap from a
              * false positive. */
             List<String> classifiedDescriptors = new ArrayList<String>()
-            for (ExtensionModuleInfo module : modules) {
+            for (Iterator<ExtensionModuleInfo> moduleIterator = modules.iterator(); moduleIterator.hasNext(); ) {
+                ExtensionModuleInfo module = moduleIterator.next()
                 if (module.enabled == Boolean.TRUE && "Macros" == module.category &&
                     module.descriptorName != null && !classifiedDescriptors.contains(module.descriptorName)) {
                     classifiedDescriptors.add(module.descriptorName)
@@ -351,7 +357,8 @@ class AppFootprint {
 
     List<ExtensionModuleInfo> getPersistenceModules() {
         List<ExtensionModuleInfo> result = new ArrayList<ExtensionModuleInfo>()
-        for (ExtensionModuleInfo module : modules) {
+        for (Iterator<ExtensionModuleInfo> moduleIterator = modules.iterator(); moduleIterator.hasNext(); ) {
+            ExtensionModuleInfo module = moduleIterator.next()
             if (module.enabled != Boolean.TRUE) {
                 continue
             }
@@ -365,12 +372,15 @@ class AppFootprint {
     Map<String, Object> asMap(boolean includeModules, ImpactAssessment impact,
                               boolean includeArchived = false) {
         List<Map<String, Object>> macroMaps = new ArrayList<Map<String, Object>>()
-        for (MacroFootprint macro : macros) {
+        for (Iterator<MacroFootprint> macroIterator = macros.iterator(); macroIterator.hasNext(); ) {
+            MacroFootprint macro = macroIterator.next()
             macroMaps.add(macro.asMap(includeArchived))
         }
 
         List<Map<String, Object>> persistenceMaps = new ArrayList<Map<String, Object>>()
-        for (ExtensionModuleInfo module : getPersistenceModules()) {
+        for (Iterator<ExtensionModuleInfo> moduleIterator = getPersistenceModules().iterator();
+             moduleIterator.hasNext(); ) {
+            ExtensionModuleInfo module = moduleIterator.next()
             persistenceMaps.add(module.asMap())
         }
 
@@ -424,7 +434,8 @@ class AppFootprint {
 
         if (includeModules) {
             List<Map<String, Object>> moduleMaps = new ArrayList<Map<String, Object>>()
-            for (ExtensionModuleInfo module : modules) {
+            for (Iterator<ExtensionModuleInfo> moduleIterator = modules.iterator(); moduleIterator.hasNext(); ) {
+                ExtensionModuleInfo module = moduleIterator.next()
                 moduleMaps.add(module.asMap())
             }
             result.put("modules", moduleMaps)

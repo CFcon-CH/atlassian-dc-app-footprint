@@ -27,7 +27,8 @@ class ImpactAssessment {
 
     Map<String, Object> asMap() {
         List<Map<String, Object>> dimensionMaps = new ArrayList<Map<String, Object>>()
-        for (ImpactDimension dimension : dimensions) {
+        for (Iterator<ImpactDimension> dimensionIterator = dimensions.iterator(); dimensionIterator.hasNext(); ) {
+            ImpactDimension dimension = dimensionIterator.next()
             if (dimension != null) {
                 dimensionMaps.add(dimension.asMap())
             }

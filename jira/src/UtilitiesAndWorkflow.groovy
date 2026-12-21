@@ -318,7 +318,9 @@ class Fp {
         }
         StringBuilder out = new StringBuilder("?")
         boolean first = true
-        for (Map.Entry<String, Object> entry : merged.entrySet()) {
+        for (Iterator<Map.Entry<String, Object>> entryIterator = merged.entrySet().iterator();
+             entryIterator.hasNext(); ) {
+            Map.Entry<String, Object> entry = entryIterator.next()
             if (entry.value == null) {
                 continue
             }
@@ -420,7 +422,8 @@ class Fp {
         if (diagnostics == null) {
             return errors
         }
-        for (String entry : diagnostics) {
+        for (Iterator<String> entryIterator = diagnostics.iterator(); entryIterator.hasNext(); ) {
+            String entry = entryIterator.next()
             if (observations == null || !observations.contains(entry)) {
                 errors.add(entry)
             }
@@ -524,8 +527,11 @@ class Fp {
     /** Union of the distinct tokens of many token maps. */
     static Map<String, Integer> mergeTokens(List<Map<String, Integer>> maps) {
         Map<String, Integer> merged = new HashMap<String, Integer>()
-        for (Map<String, Integer> source : maps) {
-            for (Map.Entry<String, Integer> entry : source.entrySet()) {
+        for (Iterator<Map<String, Integer>> sourceIterator = maps.iterator(); sourceIterator.hasNext(); ) {
+            Map<String, Integer> source = sourceIterator.next()
+            for (Iterator<Map.Entry<String, Integer>> entryIterator = source.entrySet().iterator();
+                 entryIterator.hasNext(); ) {
+                Map.Entry<String, Integer> entry = entryIterator.next()
                 Integer seen = merged.get(entry.key)
                 merged.put(entry.key, seen == null ? entry.value : seen + entry.value)
             }
@@ -548,7 +554,9 @@ class Fp {
             return 0
         }
         int total = 0
-        for (Map.Entry<String, Integer> entry : tokens.entrySet()) {
+        for (Iterator<Map.Entry<String, Integer>> entryIterator = tokens.entrySet().iterator();
+             entryIterator.hasNext(); ) {
+            Map.Entry<String, Integer> entry = entryIterator.next()
             String token = entry.key
             if (token.length() >= needle.length() && token.contains(needle)) {
                 total += occurrences(token, needle) * entry.value
@@ -727,7 +735,8 @@ class Fp {
         if (!(args instanceof Map)) {
             return values
         }
-        for (Object entry : ((Map) args).entrySet()) {
+        for (Iterator<?> entryIterator = ((Map) args).entrySet().iterator(); entryIterator.hasNext(); ) {
+            Object entry = entryIterator.next()
             Map.Entry pair = (Map.Entry) entry
             String name = pair.getKey() == null ? "" : pair.getKey().toString()
             if (ARG_CLASS_NAME == name || ARG_FULL_MODULE_KEY == name) {
@@ -776,12 +785,14 @@ class Fp {
             return
         }
         String found = null
-        for (String moduleKey : ownerModuleKeys) {
+        for (Iterator<String> moduleKeyIterator = ownerModuleKeys.iterator(); moduleKeyIterator.hasNext(); ) {
+            String moduleKey = moduleKeyIterator.next()
             if (moduleKey == null) {
                 continue
             }
             boolean hit = false
-            for (String value : extension.identity) {
+            for (Iterator<String> valueIterator = extension.identity.iterator(); valueIterator.hasNext(); ) {
+                String value = valueIterator.next()
                 if (moduleKey.endsWith(value)) {
                     hit = true
                     break
@@ -828,7 +839,8 @@ class Fp {
             return null
         }
         String best = null
-        for (String candidate : pluginKeys) {
+        for (Iterator<String> candidateIterator = pluginKeys.iterator(); candidateIterator.hasNext(); ) {
+            String candidate = candidateIterator.next()
             if (candidate == null || candidate.isEmpty()) {
                 continue
             }
@@ -966,7 +978,8 @@ class Fp {
             hidden.workflowModuleListUnread = true
             unreadModuleLists.add(pluginKey)
         }
-        for (String entry : hidden.diagnostics) {
+        for (Iterator<String> entryIterator = hidden.diagnostics.iterator(); entryIterator.hasNext(); ) {
+            String entry = entryIterator.next()
             sink.add("hidden app " + pluginKey + ": " + entry)
         }
         return hidden
@@ -975,11 +988,13 @@ class Fp {
     /* A position whose owner has no row here. It is neither open nor any listed app's. */
     static int hiddenOwnerPositions(Collection<WorkflowExtension> extensions, Collection<AppFootprint> apps) {
         Set<String> listed = new HashSet<String>()
-        for (AppFootprint app : apps) {
+        for (Iterator<AppFootprint> appIterator = apps.iterator(); appIterator.hasNext(); ) {
+            AppFootprint app = appIterator.next()
             listed.add(app.pluginKey)
         }
         int count = 0
-        for (WorkflowExtension extension : extensions) {
+        for (Iterator<WorkflowExtension> extensionIterator = extensions.iterator(); extensionIterator.hasNext(); ) {
+            WorkflowExtension extension = extensionIterator.next()
             if (extension.ownerPluginKey != null && !listed.contains(extension.ownerPluginKey)) {
                 count++
             }
@@ -1027,7 +1042,8 @@ class Fp {
         Map<String, Set<String>> keysByPlugin = new HashMap<String, Set<String>>()
         Set<String> contenders = new TreeSet<String>(unreadModuleLists)
         Set<String> disabledGaps = new TreeSet<String>()
-        for (WorkflowModuleRead read : reads) {
+        for (Iterator<WorkflowModuleRead> readIterator = reads.iterator(); readIterator.hasNext(); ) {
+            WorkflowModuleRead read = readIterator.next()
             if (read.className != null) {
                 if (isAppClassName(read.className)) {
                     firstClassOwners.putIfAbsent(read.className, read.pluginKey)
@@ -1044,7 +1060,8 @@ class Fp {
         }
         disabledGaps.removeAll(contenders)
 
-        for (WorkflowExtension extension : extensions) {
+        for (Iterator<WorkflowExtension> extensionIterator = extensions.iterator(); extensionIterator.hasNext(); ) {
+            WorkflowExtension extension = extensionIterator.next()
             resolveOwner(extension, pluginKeys, firstClassOwners, moduleClassOwners)
             settleClassOwner(extension, classReaders.get(extension.className), contenders, disabledGaps)
             if (extension.ownerPluginKey != null) {
@@ -1094,12 +1111,16 @@ class Fp {
     static void markOpenPositions(Collection<AppFootprint> apps, Collection<WorkflowExtension> extensions,
                                   boolean walkComplete) {
         Map<String, Integer> counts = new HashMap<String, Integer>()
-        for (WorkflowExtension extension : extensions) {
-            for (String candidate : extension.openCandidates) {
+        for (Iterator<WorkflowExtension> extensionIterator = extensions.iterator(); extensionIterator.hasNext(); ) {
+            WorkflowExtension extension = extensionIterator.next()
+            for (Iterator<String> candidateIterator = extension.openCandidates.iterator();
+                 candidateIterator.hasNext(); ) {
+                String candidate = candidateIterator.next()
                 counts.merge(candidate, Integer.valueOf(1), { Integer a, Integer b -> a + b })
             }
         }
-        for (AppFootprint app : apps) {
+        for (Iterator<AppFootprint> appIterator = apps.iterator(); appIterator.hasNext(); ) {
+            AppFootprint app = appIterator.next()
             app.openWorkflowPositions = counts.getOrDefault(app.pluginKey, Integer.valueOf(0)).intValue()
             app.workflowWalkIncomplete = !walkComplete
         }
@@ -1111,7 +1132,8 @@ class Fp {
 
     static List<Map<String, Object>> groupOpenPositions(Collection<WorkflowExtension> extensions) {
         Map<String, Map<String, Object>> groups = new TreeMap<String, Map<String, Object>>()
-        for (WorkflowExtension extension : extensions) {
+        for (Iterator<WorkflowExtension> extensionIterator = extensions.iterator(); extensionIterator.hasNext(); ) {
+            WorkflowExtension extension = extensionIterator.next()
             if (extension.openReason == null) {
                 continue
             }
@@ -1142,7 +1164,8 @@ class Fp {
             }
         }
         List<Map<String, Object>> result = new ArrayList<Map<String, Object>>()
-        for (Map<String, Object> group : groups.values()) {
+        for (Iterator<Map<String, Object>> groupIterator = groups.values().iterator(); groupIterator.hasNext(); ) {
+            Map<String, Object> group = groupIterator.next()
             group.kinds = new ArrayList<String>((Set<String>) group.kinds)
             group.workflows = ((Set<String>) group.workflows).size()
             result.add(group)
@@ -1156,7 +1179,8 @@ class Fp {
 
     static int openPositionTotal(Collection<Map<String, Object>> groups) {
         int total = 0
-        for (Map<String, Object> group : groups) {
+        for (Iterator<Map<String, Object>> groupIterator = groups.iterator(); groupIterator.hasNext(); ) {
+            Map<String, Object> group = groupIterator.next()
             total += (int) group.positions
         }
         return total
@@ -1164,7 +1188,8 @@ class Fp {
 
     static List<Map<String, Object>> workflowModuleDiagnostics(Collection<AppFootprint> apps) {
         List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>()
-        for (AppFootprint app : apps) {
+        for (Iterator<AppFootprint> appIterator = apps.iterator(); appIterator.hasNext(); ) {
+            AppFootprint app = appIterator.next()
             rows.addAll(app.workflowModuleDiagnostics())
         }
         return rows
@@ -1188,7 +1213,9 @@ class Fp {
 
     static String moduleNotesCell(Collection<AppFootprint> apps) {
         List<String> notes = new ArrayList<String>()
-        for (Map<String, Object> row : workflowModuleDiagnostics(apps)) {
+        for (Iterator<Map<String, Object>> rowIterator = workflowModuleDiagnostics(apps).iterator();
+             rowIterator.hasNext(); ) {
+            Map<String, Object> row = rowIterator.next()
             notes.add(row.module + " " + row.code)
         }
         return csv(String.join(" | ", notes))
@@ -1198,11 +1225,14 @@ class Fp {
     static String workflowCsvCells(AppFootprint app, List<Map<String, Object>> groups,
                                    Collection<AppFootprint> hiddenApps, int hiddenPositions) {
         Map<String, Integer> reasons = new TreeMap<String, Integer>()
-        for (Map<String, Object> group : groups) {
+        for (Iterator<Map<String, Object>> groupIterator = groups.iterator(); groupIterator.hasNext(); ) {
+            Map<String, Object> group = groupIterator.next()
             reasons.merge((String) group.reason, (Integer) group.positions, { Integer a, Integer b -> a + b })
         }
         List<String> reasonCells = new ArrayList<String>()
-        for (Map.Entry<String, Integer> reason : reasons.entrySet()) {
+        for (Iterator<Map.Entry<String, Integer>> reasonIterator = reasons.entrySet().iterator();
+             reasonIterator.hasNext(); ) {
+            Map.Entry<String, Integer> reason = reasonIterator.next()
             reasonCells.add(reason.key + "=" + reason.value)
         }
         if (app.workflowWalkIncomplete) {
@@ -1288,7 +1318,8 @@ class Fp {
             return ""
         }
         StringBuilder out = new StringBuilder('    <ul class="impact-reasons">\n')
-        for (Map<String, Object> row : rows) {
+        for (Iterator<Map<String, Object>> rowIterator = rows.iterator(); rowIterator.hasNext(); ) {
+            Map<String, Object> row = rowIterator.next()
             out.append('        <li><span class="mono">').append(html(row.module))
                 .append('</span>: ').append(html(row.reason)).append('</li>\n')
         }
@@ -1297,7 +1328,8 @@ class Fp {
 
     private static void tableRow(StringBuilder out, List<Object> cells) {
         out.append('            <tr>')
-        for (Object cell : cells) {
+        for (Iterator<?> cellIterator = cells.iterator(); cellIterator.hasNext(); ) {
+            Object cell = cellIterator.next()
             out.append('<td>').append(html(cell)).append('</td>')
         }
         out.append('</tr>\n')
@@ -1305,7 +1337,8 @@ class Fp {
 
     private static void tableHead(StringBuilder out, List<String> columns) {
         out.append('    <div class="table-wrap">\n        <table>\n            <thead><tr>')
-        for (String column : columns) {
+        for (Iterator<String> columnIterator = columns.iterator(); columnIterator.hasNext(); ) {
+            String column = columnIterator.next()
             out.append('<th>').append(html(column)).append('</th>')
         }
         out.append('</tr></thead>\n            <tbody>\n')
@@ -1334,7 +1367,8 @@ class Fp {
             out.append('    <details>\n        <summary>').append(html(number(notes.size(), locale)))
                 .append(' workflow module note(s)</summary>\n')
             tableHead(out, ["App", "Module", "State", "Code", "Reason"])
-            for (Map<String, Object> note : notes) {
+            for (Iterator<Map<String, Object>> noteIterator = notes.iterator(); noteIterator.hasNext(); ) {
+                Map<String, Object> note = noteIterator.next()
                 tableRow(out, [String.valueOf(note.appName) +
                     (note.hidden ? " (not listed by the current filters)" : ""),
                     note.module, note.state, note.code, note.reason])
@@ -1350,7 +1384,8 @@ class Fp {
                 .append('was proven to own them. Where an app could be behind a position, it is named.</p>\n')
             tableHead(out, ["Class or key", "Positions", "Kinds", "Workflows", "Reason",
                             "Possible owners", "Possible, module disabled", "Examples"])
-            for (Map<String, Object> group : groups) {
+            for (Iterator<Map<String, Object>> groupIterator = groups.iterator(); groupIterator.hasNext(); ) {
+                Map<String, Object> group = groupIterator.next()
                 tableRow(out, [group.evidence, number((Number) group.positions, locale),
                     String.join(", ", (List<String>) group.kinds), number((Number) group.workflows, locale),
                     group.reason, String.join(", ", (List<String>) group.candidates),
@@ -1422,7 +1457,8 @@ class Fp {
 
         List<Object> leaves = new ArrayList<Object>()
         List<Object> nested = new ArrayList<Object>()
-        for (Object member : members) {
+        for (Iterator<?> memberIterator = members.iterator(); memberIterator.hasNext(); ) {
+            Object member = memberIterator.next()
             if (member == null) {
                 continue
             }
@@ -1434,7 +1470,8 @@ class Fp {
         }
         readChain(leaves, KIND_CONDITION, label, scope, transitionId, transitionName, sink)
         int branch = 0
-        for (Object child : nested) {
+        for (Iterator<?> childIterator = nested.iterator(); childIterator.hasNext(); ) {
+            Object child = childIterator.next()
             branch++
             readConditions(child, label + " / group " + branch, scope,
                 transitionId, transitionName, sink, depth + 1)
@@ -1478,7 +1515,8 @@ class Fp {
         List<Object> conditional = listOf(action, "getConditionalResults")
         if (conditional != null) {
             int branch = 0
-            for (Object result : conditional) {
+            for (Iterator<?> resultIterator = conditional.iterator(); resultIterator.hasNext(); ) {
+                Object result = resultIterator.next()
                 branch++
                 String chain = "conditional result " + branch
                 readConditions(result, chain + " conditions", scope,
@@ -1492,7 +1530,8 @@ class Fp {
         if (source == null) {
             return
         }
-        for (Object action : source) {
+        for (Iterator<?> actionIterator = source.iterator(); actionIterator.hasNext(); ) {
+            Object action = actionIterator.next()
             if (action == null) {
                 continue
             }
@@ -1520,7 +1559,8 @@ class Fp {
         }
         List<Object> steps = listOf(descriptor, "getSteps")
         if (steps != null) {
-            for (Object step : steps) {
+            for (Iterator<?> stepIterator = steps.iterator(); stepIterator.hasNext(); ) {
+                Object step = stepIterator.next()
                 collectActions(listOf(step, "getActions"), seen, actions)
             }
         }
@@ -1570,14 +1610,16 @@ class Fp {
         if (actions == null) {
             actions = descriptorActions(descriptor)
         }
-        for (Object action : actions) {
+        for (Iterator<?> actionIterator = actions.iterator(); actionIterator.hasNext(); ) {
+            Object action = actionIterator.next()
             readAction(action, scopeOf(workflow, action), sink)
         }
 
         /* Step level functions are rare in practice, but they exist and they run. */
         List<Object> steps = listOf(descriptor, "getSteps")
         if (steps != null) {
-            for (Object step : steps) {
+            for (Iterator<?> stepIterator = steps.iterator(); stepIterator.hasNext(); ) {
+                Object step = stepIterator.next()
                 Integer stepId = intOf(step, "getId")
                 String stepName = (String) safeCall(step, "getName")
                 readChain(listOf(step, "getPreFunctions"), KIND_PRE_FUNCTION, "step pre-functions",
@@ -1615,7 +1657,8 @@ class Fp {
             return
         }
         Map<String, List<WorkflowExtension>> chains = new LinkedHashMap<String, List<WorkflowExtension>>()
-        for (WorkflowExtension extension : extensions) {
+        for (Iterator<WorkflowExtension> extensionIterator = extensions.iterator(); extensionIterator.hasNext(); ) {
+            WorkflowExtension extension = extensionIterator.next()
             String key = extension.workflowName + " " + extension.transitionId +
                 " " + extension.scope + " " + extension.chain
             List<WorkflowExtension> bucket = chains.get(key)
@@ -1625,7 +1668,9 @@ class Fp {
             }
             bucket.add(extension)
         }
-        for (List<WorkflowExtension> bucket : chains.values()) {
+        for (Iterator<List<WorkflowExtension>> bucketIterator = chains.values().iterator();
+             bucketIterator.hasNext(); ) {
+            List<WorkflowExtension> bucket = bucketIterator.next()
             bucket.sort { WorkflowExtension a, WorkflowExtension b ->
                 Integer.compare(a.position, b.position)
             }
@@ -1682,8 +1727,10 @@ class Fp {
             return "Other"
         }
         String value = descriptorName.toLowerCase(Locale.ROOT)
-        for (List<Object> rule : CATEGORY_RULES) {
-            for (String marker : (List<String>) rule[1]) {
+        for (Iterator<List<Object>> ruleIterator = CATEGORY_RULES.iterator(); ruleIterator.hasNext(); ) {
+            List<Object> rule = ruleIterator.next()
+            for (Iterator<String> markerIterator = ((List<String>) rule[1]).iterator(); markerIterator.hasNext(); ) {
+                String marker = markerIterator.next()
                 if (value.contains(marker)) {
                     return (String) rule[0]
                 }
@@ -1793,7 +1840,9 @@ class CustomFieldFootprint {
 
     int getUniqueScreenCount() {
         Set<Long> ids = new HashSet<Long>()
-        for (ScreenPlacementInfo placement : screenPlacements) {
+        for (Iterator<ScreenPlacementInfo> placementIterator = screenPlacements.iterator();
+             placementIterator.hasNext(); ) {
+            ScreenPlacementInfo placement = placementIterator.next()
             if (placement.screenId != null) {
                 ids.add(placement.screenId)
             }
@@ -1803,7 +1852,9 @@ class CustomFieldFootprint {
 
     Map<String, Object> asMap() {
         List<Map<String, Object>> screens = new ArrayList<Map<String, Object>>()
-        for (ScreenPlacementInfo placement : screenPlacements) {
+        for (Iterator<ScreenPlacementInfo> placementIterator = screenPlacements.iterator();
+             placementIterator.hasNext(); ) {
+            ScreenPlacementInfo placement = placementIterator.next()
             screens.add(placement.asMap())
         }
         return [
@@ -2019,7 +2070,8 @@ class ProjectPartition {
         Set<String> archived = new TreeSet<String>()
         Set<String> unknown = new TreeSet<String>()
         if (projectKeys != null) {
-            for (String key : projectKeys) {
+            for (Iterator<String> keyIterator = projectKeys.iterator(); keyIterator.hasNext(); ) {
+                String key = keyIterator.next()
                 if (key == null) {
                     continue
                 }

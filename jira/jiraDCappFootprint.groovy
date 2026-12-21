@@ -228,7 +228,8 @@ class PageExport extends PageExportPolicy {
         if (source == null) {
             return result
         }
-        for (Map.Entry<?, ?> entry : source.entrySet()) {
+        for (Iterator<Map.Entry<?, ?>> entryIterator = source.entrySet().iterator(); entryIterator.hasNext(); ) {
+            Map.Entry<?, ?> entry = entryIterator.next()
             Object rawKey = entry.getKey()
             if (rawKey != null) {
                 result.put(rawKey.toString(), entry.getValue())
@@ -243,7 +244,8 @@ class PageExport extends PageExportPolicy {
         if (!(raw instanceof List)) {
             return result
         }
-        for (Object element : (List<?>) raw) {
+        for (Iterator<?> elementIterator = ((List<?>) raw).iterator(); elementIterator.hasNext(); ) {
+            Object element = elementIterator.next()
             if (element instanceof Map) {
                 result.add(copyMap((Map<?, ?>) element))
             }
@@ -266,7 +268,8 @@ class PageExport extends PageExportPolicy {
         int measured = 0
         int failed = 0
         int budgeted = 0
-        for (CustomFieldFootprint field : app.customFields) {
+        for (Iterator<CustomFieldFootprint> fieldIterator = app.customFields.iterator(); fieldIterator.hasNext(); ) {
+            CustomFieldFootprint field = fieldIterator.next()
             if (field.issuesWithValueState == Fp.MEASURED) {
                 measured++
             } else if (field.issuesWithValueState == Fp.ERROR) {
@@ -304,7 +307,8 @@ class PageExport extends PageExportPolicy {
         int measured = 0
         int failed = 0
         int budgeted = 0
-        for (CustomFieldFootprint field : app.customFields) {
+        for (Iterator<CustomFieldFootprint> fieldIterator = app.customFields.iterator(); fieldIterator.hasNext(); ) {
+            CustomFieldFootprint field = fieldIterator.next()
             if (field.issueSplitState == Fp.MEASURED) {
                 measured++
             } else if (field.issueSplitState == Fp.ERROR) {
@@ -388,9 +392,12 @@ class PageExport extends PageExportPolicy {
      * stays the app model and the aggregation stays reproducible. */
     static Map<String, Integer> foldCounts(List<Map<String, Object>> apps, String key) {
         Map<String, Integer> total = new LinkedHashMap<String, Integer>()
-        for (Map<String, Object> app : apps) {
+        for (Iterator<Map<String, Object>> appIterator = apps.iterator(); appIterator.hasNext(); ) {
+            Map<String, Object> app = appIterator.next()
             Map<String, Object> counts = sub(app, key)
-            for (Map.Entry<String, Object> entry : counts.entrySet()) {
+            for (Iterator<Map.Entry<String, Object>> entryIterator = counts.entrySet().iterator();
+                 entryIterator.hasNext(); ) {
+                Map.Entry<String, Object> entry = entryIterator.next()
                 String name = entry.getKey()
                 if (name == null || name.trim().isEmpty()) {
                     continue
@@ -496,7 +503,9 @@ class PageExport extends PageExportPolicy {
 
         if (!categories.isEmpty()) {
             out.append("<table><tbody><tr>").append(head("Module Category")).append(head("Enabled Modules")).append("</tr>")
-            for (Map.Entry<String, Integer> entry : sortedByCount(categories, 0)) {
+            for (Iterator<Map.Entry<String, Integer>> entryIterator = sortedByCount(categories, 0).iterator();
+                 entryIterator.hasNext(); ) {
+                Map.Entry<String, Integer> entry = entryIterator.next()
                 out.append(metricRow(entry.getKey(), Fp.number(entry.getValue(), locale)))
             }
             out.append("</tbody></table>")
@@ -504,7 +513,9 @@ class PageExport extends PageExportPolicy {
 
         if (!types.isEmpty()) {
             out.append("<table><tbody><tr>").append(head("Module Type")).append(head("Enabled Modules")).append("</tr>")
-            for (Map.Entry<String, Integer> entry : sortedByCount(types, MAX_MODULE_TYPES)) {
+            for (Iterator<Map.Entry<String, Integer>> entryIterator = sortedByCount(types, MAX_MODULE_TYPES).iterator();
+                 entryIterator.hasNext(); ) {
+                Map.Entry<String, Integer> entry = entryIterator.next()
                 out.append(metricRow(entry.getKey(), Fp.number(entry.getValue(), locale)))
             }
             out.append("</tbody></table>")
@@ -526,7 +537,8 @@ class PageExport extends PageExportPolicy {
         out.append(head("Status")).append(head(COL_NOTES)).append(head(COL_DECISION))
         out.append("</tr>")
 
-        for (Map<String, Object> app : apps) {
+        for (Iterator<Map<String, Object>> appIterator = apps.iterator(); appIterator.hasNext(); ) {
+            Map<String, Object> app = appIterator.next()
             String pluginKey = str(app, "pluginKey", "")
             if (pluginKey.isEmpty()) {
                 continue
@@ -618,7 +630,8 @@ class PageExport extends PageExportPolicy {
             "The app is no longer installed, or the current report options filter it out. The notes are kept here and are read back on the next run."))
         out.append("</p>")
         out.append("<table><tbody><tr>").append(head(COL_KEY)).append(head(COL_DECISION)).append("</tr>")
-        for (String key : outcome.orphanKeys) {
+        for (Iterator<String> keyIterator = outcome.orphanKeys.iterator(); keyIterator.hasNext(); ) {
+            String key = keyIterator.next()
             out.append("<tr>").append(cell(Fp.html(key)))
             out.append(decisionCell(read.decisions.get(key)))
             out.append("</tr>")
@@ -661,13 +674,15 @@ class PageExport extends PageExportPolicy {
         List<Map<String, Object>> apps = rowsOf(payload, "apps")
 
         Set<String> knownKeys = new LinkedHashSet<String>()
-        for (Map<String, Object> app : apps) {
+        for (Iterator<Map<String, Object>> appIterator = apps.iterator(); appIterator.hasNext(); ) {
+            Map<String, Object> app = appIterator.next()
             String pluginKey = str(app, "pluginKey", "")
             if (!pluginKey.isEmpty()) {
                 knownKeys.add(pluginKey)
             }
         }
-        for (String key : read.decisions.keySet()) {
+        for (Iterator<String> keyIterator = read.decisions.keySet().iterator(); keyIterator.hasNext(); ) {
+            String key = keyIterator.next()
             if (!knownKeys.contains(key)) {
                 outcome.orphanKeys.add(key)
             }
