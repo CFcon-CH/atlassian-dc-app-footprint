@@ -432,7 +432,7 @@ class AppFootprint {
     }
 
     boolean hasArchivedEvidence() {
-        long archivedIssues = Objects.requireNonNullElse(archivedImpactedIssues, Long.valueOf(0L)).longValue()
+        long archivedIssues = Optional.ofNullable(archivedImpactedIssues).orElse(Long.valueOf(0L)).longValue()
         return (archivedIssueFieldAssociations > 0L) | !archivedImpactedProjectKeys.isEmpty() |
             (archivedIssues > 0L) | (archivedProjectWorkflowCount > 0)
     }
