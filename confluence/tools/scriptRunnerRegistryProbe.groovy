@@ -85,9 +85,6 @@ import groovy.transform.BaseScript
 
 import org.codehaus.groovy.runtime.InvokerHelper
 
-import java.lang.reflect.InvocationHandler
-import java.lang.reflect.Method
-import java.lang.reflect.Proxy
 import java.sql.Connection
 import java.sql.DatabaseMetaData
 import java.sql.PreparedStatement
@@ -181,26 +178,7 @@ class RegistryProbe {
     static Object withConnection(Object executorFactory, Closure body) {
         Class callbackType = Class.forName(CONNECTION_CALLBACK)
         Object executor = duck(executorFactory, "createReadOnly", new Object[0])
-        Object callback = Proxy.newProxyInstance(
-            callbackType.getClassLoader(), [callbackType] as Class[],
-            new InvocationHandler() {
-                Object invoke(Object proxy, Method method, Object[] arguments) {
-                    String name = method.getName()
-                    if (name == "execute") {
-                        return body.call(arguments[0])
-                    }
-                    if (name == "toString") {
-                        return "scriptRunnerRegistryProbe-callback"
-                    }
-                    if (name == "hashCode") {
-                        return Integer.valueOf(System.identityHashCode(proxy))
-                    }
-                    if (name == "equals") {
-                        return Boolean.valueOf(proxy.is(arguments[0]))
-                    }
-                    return null
-                }
-            })
+        Object callback = SalCallback.create(callbackType, body, "scriptRunnerRegistryProbe-callback")
         return duck(executor, "execute", [callback] as Object[])
     }
 

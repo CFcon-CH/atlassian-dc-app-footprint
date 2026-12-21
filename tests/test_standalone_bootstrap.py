@@ -49,10 +49,21 @@ def assert_refused(monkeypatch, capsys, source, output, reason):
 @pytest.mark.parametrize('name', NAMES)
 def test_changed_source_cannot_be_released(checkout, tmp_path, monkeypatch, capsys, name):
     source, plan = checkout
-    with (source / plan[name][-1]).open('ab') as stream:
+    local = next(unit for unit in plan[name] if not unit.startswith('shared/'))
+    with (source / local).open('ab') as stream:
         stream.write(b'// changed canonical unit\n')
     assert_refused(monkeypatch, capsys, source, tmp_path / 'bundle',
                    f'{name}: assembly differs from frozen script')
+
+
+def test_changed_shared_source_cannot_be_released(checkout, tmp_path, monkeypatch, capsys):
+    source, plan = checkout
+    first_product = NAMES[0]
+    shared = next(unit for unit in plan[first_product] if unit.startswith('shared/'))
+    with (source / shared).open('ab') as stream:
+        stream.write(b'// changed shared unit\n')
+    assert_refused(monkeypatch, capsys, source, tmp_path / 'bundle',
+                   f'{first_product}: assembly differs from frozen script')
 
 
 def test_missing_unit_prevents_output(checkout, tmp_path, monkeypatch, capsys):

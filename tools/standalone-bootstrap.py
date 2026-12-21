@@ -11,12 +11,13 @@ JIRA = 'jiraDCappFootprint.groovy'
 CONFLUENCE = 'confluenceDCappFootprint.groovy'
 PROBE = 'scriptRunnerRegistryProbe.groovy'
 
-# SHA-256 of exact blobs at a08b27544bf25f2138128223d2f5553fefef31eb.
+# Intentional byte changes: extract the typed PageExport policy and the
+# shared SAL callback without changing the product transports or proxy labels.
 # Keep this independent of the working copy and the assembly plan below.
 FROZEN = {
-    JIRA: 'afbf1ffcc2b6452ff0728e4d65af260b0214dbccc54b5d3f1b1d38d181dcd7c5',
-    CONFLUENCE: 'b7ea3894109df2e3e7a62046b0037709cb96e81558980fb77bd23d9b2aa41f38',
-    PROBE: 'c2e19181835148636768014420cbe63616f7e124de28d9fdd70a9d660782e545',
+    JIRA: '999b01a7ce5ef531c7b3a84a88dd899a5ad305a33f58931c9e720eae2198dff7',
+    CONFLUENCE: 'e4e9848c6f59d446dc497342298ad60486807aa9ac0a66f127c9558949486b37',
+    PROBE: '6789282ceed72bcf5d9a965860c0e0d49e08d25a9e58159a2cad3d8f2030f0f3',
 }
 
 PLAN = Path('tools/standalone-plan.json')
