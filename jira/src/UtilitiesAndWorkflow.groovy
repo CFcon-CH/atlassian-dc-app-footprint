@@ -653,8 +653,9 @@ class Fp {
         try {
             return owner."$getter"()
         } catch (Throwable ignored) {
-            return null
+            // An unreadable optional property supplies no evidence.
         }
+        return null
     }
 
     static List<Object> listOf(Object owner, String getter) {
@@ -904,8 +905,8 @@ class Fp {
             return Boolean.valueOf(pluginAccessor.isPluginModuleEnabled(completeKey))
         } catch (Throwable error) {
             note(sink, "module enabled flag " + completeKey, error)
-            return null
         }
+        return null
     }
 
     /* A module class feeds the class index and the text scan, so losing one limits both. */
@@ -915,8 +916,8 @@ class Fp {
             return moduleClass == null ? null : moduleClass.getName()
         } catch (Throwable error) {
             note(sink, "module class " + completeKey, error)
-            return null
         }
+        return null
     }
 
     /*

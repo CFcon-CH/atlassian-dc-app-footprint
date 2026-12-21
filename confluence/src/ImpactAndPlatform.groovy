@@ -307,19 +307,19 @@ class AppFootprint {
              * way the macro name collision bounds its list, because "6 against 4"
              * on its own leaves the administrator no way to tell a real gap from a
              * false positive. */
-            List<String> classifiedDescriptors = new ArrayList<String>()
+            Set<String> classifiedDescriptors = new LinkedHashSet<String>()
             for (Iterator<ExtensionModuleInfo> moduleIterator = modules.iterator(); moduleIterator.hasNext(); ) {
                 ExtensionModuleInfo module = moduleIterator.next()
-                if (module.enabled == Boolean.TRUE && "Macros" == module.category &&
-                    module.descriptorName != null && !classifiedDescriptors.contains(module.descriptorName)) {
+                if (module.enabled == Boolean.TRUE && "Macros" == module.category) {
                     classifiedDescriptors.add(module.descriptorName)
                 }
             }
+            classifiedDescriptors.remove(null)
             Cfp.observe(diagnostics, observations, "macro cross-check: " + classifiedMacroModules +
                 " enabled module(s) classified as \"Macros\", " + enabledMacroCount +
                 " macro(s) enumerated from descriptors and " + catalogMacroCount +
                 " from the instance-wide catalogue. Classified by descriptor class: " +
-                Cfp.nameList(classifiedDescriptors) +
+                Cfp.nameList(new ArrayList<String>(classifiedDescriptors)) +
                 " - the enumeration or the class name classification may be incomplete")
             diagnosticCount++
             observationCount++

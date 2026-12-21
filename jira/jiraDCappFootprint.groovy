@@ -297,8 +297,8 @@ class PageExport extends PageExportPolicy {
             for (Iterator<Map.Entry<String, Object>> entryIterator = counts.entrySet().iterator();
                  entryIterator.hasNext(); ) {
                 Map.Entry<String, Object> entry = entryIterator.next()
-                String name = entry.getKey()
-                if (name == null || name.trim().isEmpty()) {
+                String name = Objects.toString(entry.getKey(), "")
+                if (name.trim().isEmpty()) {
                     continue
                 }
                 Object raw = entry.getValue()
