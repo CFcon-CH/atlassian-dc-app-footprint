@@ -141,76 +141,6 @@ class PageExport extends PageExportPolicy {
         return ""
     }
 
-    /* Reads every decision table on the page, not just the first one: the
-     * orphaned-decision table is a second table and its notes have to survive
-     * as well. Anything unexpected is FAILED, never an empty success. */
-    static DecisionRead parseDecisions(String storage) {
-        DecisionRead read = new DecisionRead()
-
-        try {
-            if (storage == null || storage.trim().isEmpty()) {
-                return read.fail("The existing page has an empty body. It was not produced by this export, so it is not overwritten.")
-            }
-            if (!storage.contains(MARKER)) {
-                return read.fail("The existing page does not carry the export marker \"" + MARKER + "\". It was not produced by this export, so it is not overwritten.")
-            }
-
-            int tablesMatched = 0
-            java.util.regex.Matcher bodyMatcher = TBODY.matcher(storage)
-
-            while (bodyMatcher.find()) {
-                List<String> rows = new ArrayList<String>()
-                java.util.regex.Matcher rowMatcher = ROW.matcher(bodyMatcher.group(1))
-                while (rowMatcher.find()) {
-                    rows.add(rowMatcher.group(1))
-                }
-                if (rows.isEmpty()) {
-                    continue
-                }
-
-                List<String> header = cellsOf(rows.get(0))
-                int keyIndex = headerIndex(header, COL_KEY)
-                int decisionIndex = headerIndex(header, COL_DECISION)
-                if (keyIndex < 0 || decisionIndex < 0) {
-                    continue
-                }
-                tablesMatched++
-
-                int required = Math.max(keyIndex, decisionIndex) + 1
-                for (int i = 1; i < rows.size(); i++) {
-                    List<String> cells = cellsOf(rows.get(i))
-                    if (cells.isEmpty()) {
-                        continue
-                    }
-                    if (cells.size() < required) {
-                        return read.fail("Row " + String.valueOf(i) + " of a decision table carries " + String.valueOf(cells.size()) +
-                            " cell(s) where " + String.valueOf(required) + " are needed. The table structure was changed; nothing is written.")
-                    }
-
-                    String key = plainText(cells.get(keyIndex))
-                    String decisionHtml = cells.get(decisionIndex).trim()
-                    if (key.isEmpty() || isEmptyCell(decisionHtml) || isDecisionSeed(decisionHtml)) {
-                        continue
-                    }
-                    if (read.decisions.containsKey(key)) {
-                        return read.fail("App key \"" + key + "\" carries more than one decision on the existing page. That is ambiguous; nothing is written.")
-                    }
-                    read.decisions.put(key, decisionHtml)
-                }
-            }
-
-            if (tablesMatched == 0) {
-                return read.fail("No table with the columns \"" + COL_KEY + "\" and \"" + COL_DECISION +
-                    "\" was found on the existing page. The read is inconclusive; nothing is written.")
-            }
-
-            read.outcome = DecisionRead.PARSED
-            return read
-        } catch (Throwable error) {
-            return read.fail("The decision read failed (" + errorDetail(error) + "); nothing is written.")
-        }
-    }
-
     /* ---- Payload accessors (the POST body is JSON, so nothing is assumed) --- */
 
     /* A payload figure, formatted the way the report itself formats it. */
@@ -218,37 +148,8 @@ class PageExport extends PageExportPolicy {
         return Fp.number(Long.valueOf(lng(source, key)), locale)
     }
 
-    static Map<String, Object> sub(Map<String, Object> source, String key) {
-        Object raw = source == null ? null : source.get(key)
-        return raw instanceof Map ? copyMap((Map<?, ?>) raw) : new LinkedHashMap<String, Object>()
-    }
-
     static Map<String, Object> copyMap(Map<?, ?> source) {
-        Map<String, Object> result = new LinkedHashMap<String, Object>()
-        if (source == null) {
-            return result
-        }
-        for (Map.Entry<?, ?> entry : source.entrySet()) {
-            Object rawKey = entry.getKey()
-            if (rawKey != null) {
-                result.put(rawKey.toString(), entry.getValue())
-            }
-        }
-        return result
-    }
-
-    static List<Map<String, Object>> rowsOf(Map<String, Object> source, String key) {
-        List<Map<String, Object>> result = new ArrayList<Map<String, Object>>()
-        Object raw = source == null ? null : source.get(key)
-        if (!(raw instanceof List)) {
-            return result
-        }
-        for (Object element : (List<?>) raw) {
-            if (element instanceof Map) {
-                result.add(copyMap((Map<?, ?>) element))
-            }
-        }
-        return result
+        return source == null ? new LinkedHashMap<String, Object>() : copyEntries(source.entrySet())
     }
 
     /* ---- Measurement state ------------------------------------------------- */
@@ -671,18 +572,7 @@ class PageExport extends PageExportPolicy {
         Map<String, Object> summary = sub(payload, "summary")
         List<Map<String, Object>> apps = rowsOf(payload, "apps")
 
-        Set<String> knownKeys = new LinkedHashSet<String>()
-        for (Map<String, Object> app : apps) {
-            String pluginKey = str(app, "pluginKey", "")
-            if (!pluginKey.isEmpty()) {
-                knownKeys.add(pluginKey)
-            }
-        }
-        for (String key : read.decisions.keySet()) {
-            if (!knownKeys.contains(key)) {
-                outcome.orphanKeys.add(key)
-            }
-        }
+        collectOrphans(apps, read, outcome)
 
         boolean showSplit = Fp.showIssueSplit(flag(options, "includeArchived"))
         String appTable = renderApps(apps, read, outcome, locale, showSplit)
@@ -2340,15 +2230,12 @@ appFootprint(
      * rendered HTML: only the model still knows whether a zero was measured or
      * only not measured. The state per app travels with the figure. */
     List<Map<String, Object>> exportApps = new ArrayList<Map<String, Object>>()
-    for (AppFootprint app : apps) {
+    Iterator<AppFootprint> exportCursor = apps.iterator()
+    while (exportCursor.hasNext()) {
+        AppFootprint app = exportCursor.next()
         ImpactAssessment impact = impacts.get(app.pluginKey)
-        Map<String, Object> row = new LinkedHashMap<String, Object>()
-        row.put("pluginKey", app.pluginKey)
-        row.put("displayName", app.displayName)
-        row.put("vendor", app.vendor)
-        row.put("version", app.version)
-        row.put("enabled", Boolean.valueOf(app.enabled))
-        row.put("systemProvided", app.systemProvided)
+        Map<String, Object> row = PageExport.appIdentity(app.pluginKey, app.displayName, app.vendor,
+            app.version, app.enabled, app.systemProvided)
         row.put("state", app.state)
         row.put("impactLevel", impact.level)
         row.put("impactLabel", impact.label)
@@ -4827,13 +4714,7 @@ appFootprint(
         if (found.get("ok") != Boolean.TRUE) {
             return refuse(500, "pages", String.valueOf(found.get("error")))
         }
-        Map<String, Object> pagePayload = new LinkedHashMap<String, Object>()
-        pagePayload.put("ok", Boolean.TRUE)
-        pagePayload.put("action", "pages")
-        pagePayload.put("spaceKey", searchSpace)
-        pagePayload.put("pages", found.get("pages"))
-        pagePayload.put("truncated", found.get("truncated"))
-        return answer(pagePayload)
+        return answer(PageExport.pageSearchPayload(searchSpace, found))
     }
 
     /* ---- Page export: validate --------------------------------------------- */
@@ -4844,8 +4725,7 @@ appFootprint(
     String title = PageExport.str(request, "title", "")
     String parentRaw = PageExport.str(request, "parentPageId", "").trim()
     String parentTitleRaw = PageExport.str(request, "parentTitle", "").trim()
-    String numbers = PageExport.str(options, "numbers", "de").toLowerCase(Locale.ROOT)
-    Locale numberLocale = numbers == "en" ? Locale.ENGLISH : Locale.GERMANY
+    Locale numberLocale = PageExport.exportNumberLocale(options)
 
     if (spaceKey.isEmpty()) {
         return refuse(400, "validate", "No space was selected.")
@@ -4855,21 +4735,9 @@ appFootprint(
         return refuse(400, "validate", "The space key \"" + spaceKey + "\" cannot be used: " + spaceProblem +
             ". Nothing is written.")
     }
-    if (title.isEmpty()) {
-        return refuse(400, "validate", "No page title was given.")
-    }
-    /* Exactly one parent instruction, never two. A picked page and a typed title
-     * can disagree, and guessing which one the administrator meant is how a
-     * report lands somewhere nobody looks. The request is refused instead. */
-    String parentProblem = PageExport.parentProblem(parentRaw, parentTitleRaw, title)
-    if (!parentProblem.isEmpty()) {
-        return refuse(400, "validate", parentProblem)
-    }
-    if (title.length() > PageExport.MAX_TITLE_CHARS) {
-        return refuse(400, "validate", "The page title exceeds " + String.valueOf(PageExport.MAX_TITLE_CHARS) + " characters.")
-    }
-    if (PageExport.rowsOf(request, "apps").isEmpty()) {
-        return refuse(400, "validate", "The export payload carries no apps. Nothing is written.")
+    String validationProblem = PageExport.exportProblem(title, parentRaw, parentTitleRaw, request)
+    if (!validationProblem.isEmpty()) {
+        return refuse(400, "validate", validationProblem)
     }
 
     /* ---- Application link -------------------------------------------------- */
@@ -4951,16 +4819,7 @@ appFootprint(
      * it: no create, no update, reported to the caller as a failure. A page that
      * would lose administrator notes is never produced. */
     if (!read.isWriteAllowed()) {
-        Map<String, Object> refusal = new LinkedHashMap<String, Object>()
-        refusal.put("ok", Boolean.FALSE)
-        refusal.put("written", Boolean.FALSE)
-        refusal.put("stage", "read")
-        refusal.put("error", read.reason)
-        refusal.put("decisionRead", read.outcome)
-        refusal.put("decisionReadDetail", read.asMap())
-        refusal.put("spaceKey", spaceKey)
-        refusal.put("title", title)
-        refusal.put("executionMs", Long.valueOf(System.currentTimeMillis() - started))
+        Map<String, Object> refusal = PageExport.readRefusal(read, spaceKey, title, started)
         return responseClass.status(409)
             .entity(JsonOutput.prettyPrint(JsonOutput.toJson(refusal)))
             .type("application/json; charset=UTF-8")
@@ -5042,17 +4901,7 @@ appFootprint(
     response.put("parentAction", parentAction)
     response.put("parentTitle", parentTitle)
     response.put("parentPageUrl", parentId == null ? null : confluencePageUrl(link, parentId))
-    response.put("parentMove", moveDecision)
-    response.put("parentApplied", parentVerdict.get("applied"))
-    response.put("parentAppliedReason", parentVerdict.get("reason"))
-    response.put("decisionRead", read.outcome)
-    response.put("decisionReadDetail", read.asMap())
-    response.put("decisionsRead", Integer.valueOf(outcome.decisionsRead))
-    response.put("decisionsCarried", Integer.valueOf(outcome.decisionsCarried))
-    response.put("orphanedDecisions", Integer.valueOf(outcome.orphanKeys.size()))
-    response.put("orphanedKeys", outcome.orphanKeys)
-    response.put("warnings", outcome.warnings)
-    response.put("executionMs", Long.valueOf(System.currentTimeMillis() - started))
+    PageExport.appendDecisionResult(response, moveDecision, parentVerdict, read, outcome, started)
 
     return responseClass
         .ok(JsonOutput.prettyPrint(JsonOutput.toJson(response)))

@@ -299,16 +299,7 @@ class Fp {
     }
 
     static long longParam(Object queryParams, String name, long defaultValue) {
-        String value = stringParam(queryParams, name, null)
-        if (value == null) {
-            return defaultValue
-        }
-        try {
-            long parsed = Long.parseLong(value)
-            return parsed < 0 ? defaultValue : parsed
-        } catch (NumberFormatException ignored) {
-            return defaultValue
-        }
+        return FootprintDiagnostics.nonnegativeLong(stringParam(queryParams, name, null), defaultValue)
     }
 
     static String link(Map<String, Object> base, Map<String, Object> overrides) {
@@ -418,16 +409,7 @@ class Fp {
 
     /* Everything in a diagnostics list that is not a deliberate observation. */
     static List<String> readErrorsOf(List<String> diagnostics, List<String> observations) {
-        List<String> errors = new ArrayList<String>()
-        if (diagnostics == null) {
-            return errors
-        }
-        for (String entry : diagnostics) {
-            if (observations == null || !observations.contains(entry)) {
-                errors.add(entry)
-            }
-        }
-        return errors
+        return FootprintDiagnostics.readErrorsOf(diagnostics, observations)
     }
 
     /* ---- substring counting --------------------------------------------- */
@@ -1741,20 +1723,8 @@ class Fp {
     static String resolvePluginName(Object plugin, Object i18n) {
         String descriptorName = plugin.getName()
         String i18nKey = plugin.getI18nNameKey()
-        if (i18nKey != null && !i18nKey.trim().isEmpty() && i18n != null) {
-            try {
-                String translated = i18n.getText(i18nKey)
-                if (translated != null && !translated.trim().isEmpty() && translated != i18nKey) {
-                    return translated
-                }
-            } catch (Exception ignored) {
-                /* fall through to the descriptor name */
-            }
-        }
-        if (descriptorName != null && !descriptorName.trim().isEmpty()) {
-            return descriptorName
-        }
-        return plugin.getKey()
+        Closure<?> translate = i18n == null ? null : { String key -> i18n.getText(key) }
+        return FootprintDiagnostics.resolvePluginName(descriptorName, i18nKey, translate, { -> plugin.getKey() })
     }
 }
 

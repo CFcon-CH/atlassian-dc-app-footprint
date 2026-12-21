@@ -1,6 +1,7 @@
 {
   "jiraDCappFootprint.groovy": [
     "jira/src/UtilitiesAndWorkflow.groovy",
+    "shared/FootprintDiagnostics.groovy",
     "shared/ImpactPolicy.groovy",
     "shared/ImpactDimension.groovy",
     "shared/ImpactAssessment.groovy",
@@ -12,6 +13,7 @@
   ],
   "confluenceDCappFootprint.groovy": [
     "confluence/src/Utilities.groovy",
+    "shared/FootprintDiagnostics.groovy",
     "shared/ImpactPolicy.groovy",
     "shared/ImpactDimension.groovy",
     "shared/ImpactAssessment.groovy",

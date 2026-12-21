@@ -2392,6 +2392,11 @@ try {
 }
 ok("Confluence direct payload copy requires a map; sub still accepts absent data", confluenceNullMapRejected)
 check("Confluence payload accessor still accepts absent nested data", PageExport.sub(null, 'options'), [:])
+List<String> firstEightTitleWords = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight']
+check('the eighth title token is included even when it ends at EOF',
+    PageExport.titleTokens('one two three four five six seven eight'), firstEightTitleWords)
+check('a separator after the eighth title token does not admit a ninth',
+    PageExport.titleTokens('one two three four five six seven eight--nine'), firstEightTitleWords)
 
 /* ---- result --------------------------------------------------------------- */
 
