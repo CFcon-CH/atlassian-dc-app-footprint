@@ -16,8 +16,8 @@ PROBE = 'scriptRunnerRegistryProbe.groovy'
 # probe still uses the same SAL callback and has not changed.
 # Keep this independent of the working copy and the assembly plan below.
 FROZEN = {
-    JIRA: 'ce0111834af60ab5990e0ee6692bc311e2bed962cf0003b600d6fc1cdb6edc3c',
-    CONFLUENCE: '943c5e427df9393559c88b32e25dd3d6794aece9f3055c3f277b68784702f70d',
+    JIRA: 'd1238e9c26c7ed79b0214b791f357049b97c384431309228f6522afcef758610',
+    CONFLUENCE: 'ce7ec3d1e77d6e7716ffcd5bb391cb7f24928c41ed53d92bc65604f38f51bd1a',
     PROBE: '6789282ceed72bcf5d9a965860c0e0d49e08d25a9e58159a2cad3d8f2030f0f3',
 }
 

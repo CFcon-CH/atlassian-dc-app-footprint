@@ -138,8 +138,7 @@ class AppFootprint {
                 continue
             }
             enabledModuleCount++
-            String marker = module.descriptorName == null ?
-                "" : module.descriptorName.toLowerCase(Locale.ROOT)
+            String marker = Objects.toString(module.descriptorName, "").toLowerCase(Locale.ROOT)
             for (Iterator<String> restIterator = Fp.REST_MARKERS.iterator(); restIterator.hasNext(); ) {
                 String rest = restIterator.next()
                 if (marker.contains(rest)) {
@@ -167,8 +166,8 @@ class AppFootprint {
             if (byCount != 0) {
                 return byCount
             }
-            String left = a.key == null ? "" : a.key
-            String right = b.key == null ? "" : b.key
+            String left = Objects.toString(a.key, "")
+            String right = Objects.toString(b.key, "")
             return left.compareToIgnoreCase(right)
         }
         moduleTypeCounts = new LinkedHashMap<String, Integer>()
@@ -230,9 +229,7 @@ class AppFootprint {
                 archivedProjectWorkflowCount++
             }
             if (reference.reachPartitionState == Fp.MEASURED) {
-                if (!reference.unknownProjectKeys.isEmpty()) {
-                    workflowReachPartitionPartial = true
-                }
+                workflowReachPartitionPartial |= !reference.unknownProjectKeys.isEmpty()
             } else if (reference.reachPartitionState != Fp.DISABLED &&
                        reference.reachState != Fp.NOT_EVALUATED) {
                 workflowReachPartitionPartial = true
@@ -329,10 +326,9 @@ class AppFootprint {
                     activeImpacted.addAll(reference.activeProjectKeys)
                     archivedImpacted.addAll(reference.archivedProjectKeys)
                     unknownImpacted.addAll(reference.unknownProjectKeys)
-                    if (!reference.unknownProjectKeys.isEmpty()) {
-                        activeImpactPartial = true
-                        archivedImpactPartial = true
-                    }
+                    boolean hasUnknown = !reference.unknownProjectKeys.isEmpty()
+                    activeImpactPartial |= hasUnknown
+                    archivedImpactPartial |= hasUnknown
                 } else if (reference.reachPartitionState == Fp.NOT_EVALUATED) {
                     activeImpacted.addAll(reference.projectKeys)
                 } else if (reference.reachPartitionState == Fp.DISABLED) {
@@ -360,10 +356,9 @@ class AppFootprint {
                     activeImpacted.addAll(field.activeReachProjectKeys)
                     archivedImpacted.addAll(field.archivedReachProjectKeys)
                     unknownImpacted.addAll(field.unknownReachProjectKeys)
-                    if (!field.unknownReachProjectKeys.isEmpty()) {
-                        activeImpactPartial = true
-                        archivedImpactPartial = true
-                    }
+                    boolean hasUnknown = !field.unknownReachProjectKeys.isEmpty()
+                    activeImpactPartial |= hasUnknown
+                    archivedImpactPartial |= hasUnknown
                 } else if (field.reachPartitionState == Fp.NOT_EVALUATED) {
                     activeImpacted.addAll(field.reachProjectKeys)
                 } else if (field.reachPartitionState == Fp.DISABLED) {
