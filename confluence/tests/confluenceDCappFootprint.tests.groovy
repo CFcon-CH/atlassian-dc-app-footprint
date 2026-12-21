@@ -2384,6 +2384,15 @@ orderedAssessment.dimensions = null
 check("impact serialization still treats a null collection as empty",
     orderedAssessment.asMap().get('dimensions'), [])
 
+boolean confluenceNullMapRejected = false
+try {
+    PageExport.copyMap(null)
+} catch (NullPointerException expected) {
+    confluenceNullMapRejected = true
+}
+ok("Confluence direct payload copy requires a map; sub still accepts absent data", confluenceNullMapRejected)
+check("Confluence payload accessor still accepts absent nested data", PageExport.sub(null, 'options'), [:])
+
 /* ---- result --------------------------------------------------------------- */
 
 println "PASSED: " + passed
