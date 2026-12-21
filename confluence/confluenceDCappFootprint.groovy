@@ -174,8 +174,7 @@ class PageExport extends PageExportPolicy {
 
     static Map<String, Object> copyMap(Map<?, ?> source) {
         Map<String, Object> result = new LinkedHashMap<String, Object>()
-        for (Iterator<Map.Entry<?, ?>> entryIterator = source.entrySet().iterator(); entryIterator.hasNext(); ) {
-            Map.Entry<?, ?> entry = entryIterator.next()
+        for (Map.Entry<?, ?> entry : source.entrySet()) {
             Object rawKey = entry.getKey()
             if (rawKey != null) {
                 result.put(rawKey.toString(), entry.getValue())
@@ -190,8 +189,7 @@ class PageExport extends PageExportPolicy {
         if (!(raw instanceof List)) {
             return result
         }
-        for (Iterator<?> elementIterator = ((List<?>) raw).iterator(); elementIterator.hasNext(); ) {
-            Object element = elementIterator.next()
+        for (Object element : (List<?>) raw) {
             if (element instanceof Map) {
                 result.add(copyMap((Map<?, ?>) element))
             }
@@ -458,15 +456,13 @@ class PageExport extends PageExportPolicy {
         List<Map<String, Object>> apps = rowsOf(payload, "apps")
 
         Set<String> knownKeys = new LinkedHashSet<String>()
-        for (Iterator<Map<String, Object>> appIterator = apps.iterator(); appIterator.hasNext(); ) {
-            Map<String, Object> app = appIterator.next()
+        for (Map<String, Object> app : apps) {
             String pluginKey = str(app, "pluginKey", "")
             if (!pluginKey.isEmpty()) {
                 knownKeys.add(pluginKey)
             }
         }
-        for (Iterator<String> keyIterator = read.decisions.keySet().iterator(); keyIterator.hasNext(); ) {
-            String key = keyIterator.next()
+        for (String key : read.decisions.keySet()) {
             if (!knownKeys.contains(key)) {
                 outcome.orphanKeys.add(key)
             }
