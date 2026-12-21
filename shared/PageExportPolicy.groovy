@@ -425,6 +425,17 @@ abstract class PageExportPolicy {
         return numbers == "en" ? Locale.ENGLISH : Locale.GERMANY
     }
 
+    static PageExportInput exportInput(Map<String, Object> request) {
+        Map<String, Object> options = sub(request, "options")
+        PageExportInput input = new PageExportInput()
+        input.spaceKey = str(request, "spaceKey", "")
+        input.title = str(request, "title", "")
+        input.parentId = str(request, "parentPageId", "").trim()
+        input.parentTitle = str(request, "parentTitle", "").trim()
+        input.numberLocale = exportNumberLocale(options)
+        return input
+    }
+
     /* Product-specific space validation remains at the original call sites. */
     static String exportProblem(String title, String parentId, String parentTitle, Map<String, Object> request) {
         if (title.isEmpty()) {
@@ -486,4 +497,13 @@ abstract class PageExportPolicy {
         row.put("systemProvided", systemProvided)
         return row
     }
+}
+
+/* Parsed export fields, before either endpoint runs its product-specific checks. */
+class PageExportInput {
+    String spaceKey
+    String title
+    String parentId
+    String parentTitle
+    Locale numberLocale
 }

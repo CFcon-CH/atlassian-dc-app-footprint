@@ -4071,6 +4071,16 @@ check("an absent or blank category name does not become a dimension in the page"
     PageExport.foldCounts(categoryRowsWithMissingNames, 'counts'), [UI: 5])
 
 Closure exerciseExportProjection = {
+    PageExportInput inputs = PageExport.exportInput([spaceKey: ' OPS ', title: ' Report ', parentPageId: 42,
+        parentTitle: ' ', options: [numbers: ' EN ']])
+    check('request parsing keeps IDs as text, trims fields and honours locale',
+        [inputs.spaceKey, inputs.title, inputs.parentId, inputs.parentTitle, inputs.numberLocale],
+        ['OPS', 'Report', '42', '', Locale.ENGLISH])
+    PageExportInput emptyInputs = PageExport.exportInput([:])
+    check('missing request fields retain the legacy defaults',
+        [emptyInputs.spaceKey, emptyInputs.title, emptyInputs.parentId, emptyInputs.parentTitle, emptyInputs.numberLocale],
+        ['', '', '', '', Locale.GERMANY])
+
     List<Map<String, Object>> pageHits = new ArrayList<Map<String, Object>>()
     pageHits.add([id: '42', title: 'Report'])
     Map<String, Object> hitPayload = PageExport.pageSearchPayload('OPS', [pages: pageHits, truncated: true])
