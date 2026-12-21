@@ -9,9 +9,9 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / 'tools/standalone-bootstrap.py'
 FROZEN = {
-    'jiraDCappFootprint.groovy': 'afbf1ffcc2b6452ff0728e4d65af260b0214dbccc54b5d3f1b1d38d181dcd7c5',
-    'confluenceDCappFootprint.groovy': 'b7ea3894109df2e3e7a62046b0037709cb96e81558980fb77bd23d9b2aa41f38',
-    'scriptRunnerRegistryProbe.groovy': 'c2e19181835148636768014420cbe63616f7e124de28d9fdd70a9d660782e545',
+    'jiraDCappFootprint.groovy': '999b01a7ce5ef531c7b3a84a88dd899a5ad305a33f58931c9e720eae2198dff7',
+    'confluenceDCappFootprint.groovy': 'e4e9848c6f59d446dc497342298ad60486807aa9ac0a66f127c9558949486b37',
+    'scriptRunnerRegistryProbe.groovy': '6789282ceed72bcf5d9a965860c0e0d49e08d25a9e58159a2cad3d8f2030f0f3',
 }
 
 
@@ -27,10 +27,11 @@ def test_exact_release_is_assembled_from_canonical_inputs_only(tmp_path):
         assert len(origins) == payload.count(b'\n')
         assert b''.join(seen[path][line - 1] for path, line in origins) == payload
         shared.append({path for path in seen if path.startswith('shared/')})
-    assert shared[0] == shared[1] == {f'shared/{name}.groovy' for name in (
-        'ImpactPolicy', 'ImpactDimension', 'ImpactAssessment', 'DecisionRead', 'ExportOutcome',
+    assert shared[0] == {f'shared/{name}.groovy' for name in (
+        'ImpactPolicy', 'ImpactDimension', 'ImpactAssessment', 'DecisionRead', 'ExportOutcome', 'PageExportPolicy',
     )}
-    assert not shared[2]
+    assert shared[1] == shared[0] | shared[2]
+    assert shared[2] == {'shared/SalCallback.groovy'}
 
 
 def test_legacy_endpoint_paths_are_canonical_tails_not_deployable_copies():
@@ -42,4 +43,6 @@ def test_legacy_endpoint_paths_are_canonical_tails_not_deployable_copies():
         assert len(plan[name]) > 1
         assert sha256((ROOT / tail).read_bytes()).hexdigest() != FROZEN[name]
     probe = 'scriptRunnerRegistryProbe.groovy'
-    assert plan[probe] == [f'confluence/tools/{probe}']
+    tail = f'confluence/tools/{probe}'
+    assert plan[probe] == [tail, 'shared/SalCallback.groovy']
+    assert sha256((ROOT / tail).read_bytes()).hexdigest() != FROZEN[probe]

@@ -135,9 +135,6 @@ import org.codehaus.groovy.runtime.InvokerHelper
 import jakarta.ws.rs.core.MultivaluedMap
 import jakarta.ws.rs.core.Response
 
-import java.lang.reflect.InvocationHandler
-import java.lang.reflect.Method
-import java.lang.reflect.Proxy
 import java.sql.Connection
 import java.sql.DatabaseMetaData
 import java.sql.PreparedStatement

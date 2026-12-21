@@ -831,26 +831,7 @@ class Db {
      * Extracted so the self-check below can build one without running a statement:
      * whether a callback can be built at all is one of the four things it reports. */
     static Object callback(Class callbackType, Closure body) {
-        return Proxy.newProxyInstance(
-            callbackType.getClassLoader(), [callbackType] as Class[],
-            new InvocationHandler() {
-                Object invoke(Object proxy, Method method, Object[] arguments) {
-                    String name = method.getName()
-                    if (name == "execute") {
-                        return body.call(arguments[0])
-                    }
-                    if (name == "toString") {
-                        return "appFootprint-callback"
-                    }
-                    if (name == "hashCode") {
-                        return Integer.valueOf(System.identityHashCode(proxy))
-                    }
-                    if (name == "equals") {
-                        return Boolean.valueOf(proxy.is(arguments[0]))
-                    }
-                    return null
-                }
-            })
+        return SalCallback.create(callbackType, body, "appFootprint-callback")
     }
 
     /* Runs the body against a read-only connection. The callback type is loaded by

@@ -2216,7 +2216,8 @@ ok("the read path is still the typed one that was verified on an instance",
     endpointText.contains("static Map<String, Object> shape(Connection connection, String table") &&
     endpointText.contains("static Map<String, Object> spaceRows(Connection connection)"))
 ok("the SAL callback is still a hand-built JDK proxy",
-    endpointText.contains("Proxy.newProxyInstance(") && endpointText.contains("new InvocationHandler()"))
+    endpointText.contains("java.lang.reflect.Proxy.newProxyInstance(") &&
+    endpointText.contains("new java.lang.reflect.InvocationHandler()"))
 check("the proxy is built in exactly one place", endpointText.count("Proxy.newProxyInstance("), 1)
 
 /* ---- 29. the source carries no raw byte above ASCII ----------------------- */
@@ -2347,6 +2348,29 @@ ok("only names the catalogue itself attributes to the app are taken",
     catalogSource.contains("macroCatalogByPlugin.get(app.pluginKey)"))
 ok("the coverage line names both sources",
     catalogSource.contains("Names come from two sources"))
+
+/* The shared callback implements the runtime interface, not a SAL dependency. */
+interface FixtureSalCallback {
+    Object execute(Object connection)
+    Object unused()
+}
+
+Object fixtureConnection = new Object()
+Object callbackResult = new Object()
+FixtureSalCallback exportCallback = (FixtureSalCallback) SalCallback.create(FixtureSalCallback,
+    { Object conn -> conn.is(fixtureConnection) ? callbackResult : null }, 'appFootprint-callback')
+FixtureSalCallback probeCallback = (FixtureSalCallback) SalCallback.create(FixtureSalCallback,
+    { Object conn -> conn }, 'scriptRunnerRegistryProbe-callback')
+ok("the SAL proxy forwards the connection and returns the callback result",
+    exportCallback.execute(fixtureConnection).is(callbackResult))
+ok("the SAL proxy preserves interface loader, identity hash and equality",
+    java.lang.reflect.Proxy.isProxyClass(exportCallback.getClass()) &&
+    exportCallback.getClass().getClassLoader().is(FixtureSalCallback.getClassLoader()) &&
+    exportCallback.hashCode() == System.identityHashCode(exportCallback) &&
+    exportCallback.equals(exportCallback) && !exportCallback.equals(probeCallback))
+ok("the SAL labels remain distinct and unrecognized methods return null",
+    exportCallback.toString() == 'appFootprint-callback' &&
+    probeCallback.toString() == 'scriptRunnerRegistryProbe-callback' && exportCallback.unused() == null)
 
 /* ---- result --------------------------------------------------------------- */
 
