@@ -104,8 +104,10 @@ class AppFootprint {
 
     List<Map<String, Object>> workflowModuleDiagnostics() {
         List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>()
-        for (WorkflowModuleRead read : workflowModuleReads) {
-            for (String code : read.codes()) {
+        for (Iterator<WorkflowModuleRead> readIterator = workflowModuleReads.iterator(); readIterator.hasNext(); ) {
+            WorkflowModuleRead read = readIterator.next()
+            for (Iterator<String> codeIterator = read.codes().iterator(); codeIterator.hasNext(); ) {
+                String code = codeIterator.next()
                 List<String> issue = Fp.MODULE_ISSUES.get(code)
                 rows.add([app: pluginKey, appName: displayName, hidden: hiddenByFilter, module: read.completeKey,
                           state: Fp.moduleStateLabel(read.enabled), code: code, kind: issue.get(0),
@@ -130,20 +132,23 @@ class AppFootprint {
         restModules = 0
         servletModules = 0
         Map<String, Integer> byType = new HashMap<String, Integer>()
-        for (AppModuleInfo module : modules) {
+        for (Iterator<AppModuleInfo> moduleIterator = modules.iterator(); moduleIterator.hasNext(); ) {
+            AppModuleInfo module = moduleIterator.next()
             if (module.enabled != Boolean.TRUE) {
                 continue
             }
             enabledModuleCount++
             String marker = module.descriptorName == null ?
                 "" : module.descriptorName.toLowerCase(Locale.ROOT)
-            for (String rest : Fp.REST_MARKERS) {
+            for (Iterator<String> restIterator = Fp.REST_MARKERS.iterator(); restIterator.hasNext(); ) {
+                String rest = restIterator.next()
                 if (marker.contains(rest)) {
                     restModules++
                     break
                 }
             }
-            for (String servlet : Fp.SERVLET_MARKERS) {
+            for (Iterator<String> servletIterator = Fp.SERVLET_MARKERS.iterator(); servletIterator.hasNext(); ) {
+                String servlet = servletIterator.next()
                 if (marker.contains(servlet)) {
                     servletModules++
                     break
@@ -167,7 +172,8 @@ class AppFootprint {
             return left.compareToIgnoreCase(right)
         }
         moduleTypeCounts = new LinkedHashMap<String, Integer>()
-        for (Map.Entry<String, Integer> entry : entries) {
+        for (Iterator<Map.Entry<String, Integer>> entryIterator = entries.iterator(); entryIterator.hasNext(); ) {
+            Map.Entry<String, Integer> entry = entryIterator.next()
             moduleTypeCounts.put(entry.key, entry.value)
         }
 
@@ -179,7 +185,8 @@ class AppFootprint {
         screenPlacements = 0
         Set<Long> screenIds = new HashSet<Long>()
         diagnosticCount = diagnostics.size()
-        for (CustomFieldFootprint field : customFields) {
+        for (Iterator<CustomFieldFootprint> fieldIterator = customFields.iterator(); fieldIterator.hasNext(); ) {
+            CustomFieldFootprint field = fieldIterator.next()
             if (field.issuesWithValueState == Fp.MEASURED && field.issuesWithValue != null) {
                 issueFieldAssociations += field.issuesWithValue.longValue()
             } else {
@@ -193,7 +200,9 @@ class AppFootprint {
                 issueAssociationSplitPartial = true
             }
             screenPlacements += field.screenPlacements.size()
-            for (ScreenPlacementInfo placement : field.screenPlacements) {
+            for (Iterator<ScreenPlacementInfo> placementIterator = field.screenPlacements.iterator();
+                 placementIterator.hasNext(); ) {
+                ScreenPlacementInfo placement = placementIterator.next()
                 if (placement.screenId != null) {
                     screenIds.add(placement.screenId)
                 }
@@ -208,7 +217,9 @@ class AppFootprint {
         archivedProjectWorkflowCount = 0
         workflowReachPartitionPartial = false
         workflowReferenceCount = 0
-        for (WorkflowReference reference : workflowReferences) {
+        for (Iterator<WorkflowReference> referenceIterator = workflowReferences.iterator();
+             referenceIterator.hasNext(); ) {
+            WorkflowReference reference = referenceIterator.next()
             if (reference.active == Boolean.TRUE) {
                 activeWorkflowCount++
             }
@@ -238,7 +249,9 @@ class AppFootprint {
         orderingUnknownCount = 0
         Set<String> extensionWorkflows = new TreeSet<String>()
         Set<String> extensionTransitions = new TreeSet<String>()
-        for (WorkflowExtension extension : workflowExtensions) {
+        for (Iterator<WorkflowExtension> extensionIterator = workflowExtensions.iterator();
+             extensionIterator.hasNext(); ) {
+            WorkflowExtension extension = extensionIterator.next()
             if (Fp.KIND_POST_FUNCTION == extension.kind) {
                 postFunctionCount++
             } else if (Fp.KIND_CONDITION == extension.kind) {
@@ -265,7 +278,8 @@ class AppFootprint {
         workflowModulesEnabled = 0
         workflowModulesDisabled = 0
         workflowModulesUnknown = 0
-        for (WorkflowModuleRead read : workflowModuleReads) {
+        for (Iterator<WorkflowModuleRead> readIterator = workflowModuleReads.iterator(); readIterator.hasNext(); ) {
+            WorkflowModuleRead read = readIterator.next()
             if (read.enabled == null) {
                 workflowModulesUnknown++
             } else if (read.enabled) {
@@ -305,7 +319,9 @@ class AppFootprint {
         activeImpactPartial = false
         archivedImpactPartial = false
 
-        for (WorkflowReference reference : workflowReferences) {
+        for (Iterator<WorkflowReference> referenceIterator = workflowReferences.iterator();
+             referenceIterator.hasNext(); ) {
+            WorkflowReference reference = referenceIterator.next()
             if (reference.reachState == Fp.MEASURED) {
                 anyMeasured = true
                 impacted.addAll(reference.projectKeys)
@@ -335,7 +351,8 @@ class AppFootprint {
                 archivedImpactPartial = true
             }
         }
-        for (CustomFieldFootprint field : customFields) {
+        for (Iterator<CustomFieldFootprint> fieldIterator = customFields.iterator(); fieldIterator.hasNext(); ) {
+            CustomFieldFootprint field = fieldIterator.next()
             if (field.reachState == Fp.MEASURED) {
                 anyMeasured = true
                 impacted.addAll(field.reachProjectKeys)
@@ -383,7 +400,8 @@ class AppFootprint {
             impactState = Fp.MEASURED
             if (activeIssuesByProject != null) {
                 long activeTotal = 0L
-                for (String key : activeImpacted) {
+                for (Iterator<String> keyIterator = activeImpacted.iterator(); keyIterator.hasNext(); ) {
+                    String key = keyIterator.next()
                     Long count = activeIssuesByProject.get(key)
                     if (count == null) {
                         activeImpactPartial = true
@@ -395,7 +413,8 @@ class AppFootprint {
             }
             if (archivedIssuesByProject != null) {
                 long archivedTotal = 0L
-                for (String key : archivedImpacted) {
+                for (Iterator<String> keyIterator = archivedImpacted.iterator(); keyIterator.hasNext(); ) {
+                    String key = keyIterator.next()
                     Long count = archivedIssuesByProject.get(key)
                     if (count == null) {
                         archivedImpactPartial = true
@@ -439,16 +458,21 @@ class AppFootprint {
         boolean includeArchived
     ) {
         List<Map<String, Object>> fieldMaps = new ArrayList<Map<String, Object>>()
-        for (CustomFieldFootprint field : customFields) {
+        for (Iterator<CustomFieldFootprint> fieldIterator = customFields.iterator(); fieldIterator.hasNext(); ) {
+            CustomFieldFootprint field = fieldIterator.next()
             fieldMaps.add(field.asMap())
         }
         List<Map<String, Object>> workflowMaps = new ArrayList<Map<String, Object>>()
-        for (WorkflowReference reference : workflowReferences) {
+        for (Iterator<WorkflowReference> referenceIterator = workflowReferences.iterator();
+             referenceIterator.hasNext(); ) {
+            WorkflowReference reference = referenceIterator.next()
             workflowMaps.add(reference.asMap())
         }
 
         List<Map<String, Object>> extensionMaps = new ArrayList<Map<String, Object>>()
-        for (WorkflowExtension extension : workflowExtensions) {
+        for (Iterator<WorkflowExtension> extensionIterator = workflowExtensions.iterator();
+             extensionIterator.hasNext(); ) {
+            WorkflowExtension extension = extensionIterator.next()
             extensionMaps.add(extension.asMap())
         }
 
@@ -545,7 +569,8 @@ class AppFootprint {
 
         if (includeModules) {
             List<Map<String, Object>> moduleMaps = new ArrayList<Map<String, Object>>()
-            for (AppModuleInfo module : modules) {
+            for (Iterator<AppModuleInfo> moduleIterator = modules.iterator(); moduleIterator.hasNext(); ) {
+                AppModuleInfo module = moduleIterator.next()
                 moduleMaps.add(module.asMap())
             }
             result.put("modules", moduleMaps)

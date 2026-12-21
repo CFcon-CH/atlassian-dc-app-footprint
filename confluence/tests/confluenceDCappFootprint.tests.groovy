@@ -2372,6 +2372,18 @@ ok("the SAL labels remain distinct and unrecognized methods return null",
     exportCallback.toString() == 'appFootprint-callback' &&
     probeCallback.toString() == 'scriptRunnerRegistryProbe-callback' && exportCallback.unused() == null)
 
+ImpactAssessment orderedAssessment = new ImpactAssessment()
+orderedAssessment.dimensions = new LinkedList<ImpactDimension>([
+    new ImpactDimension('first', 'First', 20L, 100L, false), null,
+    new ImpactDimension('last', 'Last', 30L, 100L, false)
+])
+List<Map<String, Object>> orderedDimensions = (List<Map<String, Object>>) orderedAssessment.asMap().get('dimensions')
+check("impact serialization keeps iterator order and skips absent dimensions",
+    orderedDimensions.collect { Map<String, Object> dimension -> dimension.get('key') }, ['first', 'last'])
+orderedAssessment.dimensions = null
+check("impact serialization still treats a null collection as empty",
+    orderedAssessment.asMap().get('dimensions'), [])
+
 /* ---- result --------------------------------------------------------------- */
 
 println "PASSED: " + passed

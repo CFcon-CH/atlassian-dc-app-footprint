@@ -192,7 +192,8 @@ class Cfp {
         if (alreadyEnumerated != null) {
             seen.addAll(alreadyEnumerated)
         }
-        for (String name : catalogNames) {
+        for (Iterator<String> nameIterator = catalogNames.iterator(); nameIterator.hasNext(); ) {
+            String name = nameIterator.next()
             if (name == null || name.trim().isEmpty()) {
                 continue
             }
@@ -356,7 +357,8 @@ class Cfp {
         if (diagnostics == null) {
             return errors
         }
-        for (String entry : diagnostics) {
+        for (Iterator<String> entryIterator = diagnostics.iterator(); entryIterator.hasNext(); ) {
+            String entry = entryIterator.next()
             if (observations == null || !observations.contains(entry)) {
                 errors.add(entry)
             }
@@ -438,9 +440,11 @@ class Cfp {
             return "Other"
         }
         String value = descriptorName.toLowerCase(Locale.ROOT)
-        for (List<Object> rule : CATEGORY_RULES) {
+        for (Iterator<List<Object>> ruleIterator = CATEGORY_RULES.iterator(); ruleIterator.hasNext(); ) {
+            List<Object> rule = ruleIterator.next()
             List<String> markers = (List<String>) rule[1]
-            for (String marker : markers) {
+            for (Iterator<String> markerIterator = markers.iterator(); markerIterator.hasNext(); ) {
+                String marker = markerIterator.next()
                 if (value.contains(marker)) {
                     return (String) rule[0]
                 }
@@ -455,7 +459,9 @@ class Cfp {
         }
         StringBuilder out = new StringBuilder()
         boolean first = true
-        for (Map.Entry<String, Integer> entry : values.entrySet()) {
+        for (Iterator<Map.Entry<String, Integer>> entryIterator = values.entrySet().iterator();
+             entryIterator.hasNext(); ) {
+            Map.Entry<String, Integer> entry = entryIterator.next()
             if (!first) {
                 out.append(", ")
             }
@@ -468,7 +474,9 @@ class Cfp {
     static String link(Map<String, Object> base, Map<?, ?> overrides) {
         Map<String, Object> merged = new LinkedHashMap<String, Object>(base)
         if (overrides != null) {
-            for (Map.Entry<?, ?> entry : overrides.entrySet()) {
+            for (Iterator<Map.Entry<?, ?>> entryIterator = overrides.entrySet().iterator();
+                 entryIterator.hasNext(); ) {
+                Map.Entry<?, ?> entry = entryIterator.next()
                 Object rawKey = entry.getKey()
                 if (rawKey != null) {
                     merged.put(rawKey.toString(), entry.getValue())
@@ -477,7 +485,9 @@ class Cfp {
         }
         StringBuilder out = new StringBuilder("?")
         boolean first = true
-        for (Map.Entry<String, Object> entry : merged.entrySet()) {
+        for (Iterator<Map.Entry<String, Object>> entryIterator = merged.entrySet().iterator();
+             entryIterator.hasNext(); ) {
+            Map.Entry<String, Object> entry = entryIterator.next()
             if (entry.getValue() == null) {
                 continue
             }

@@ -174,7 +174,8 @@ class PageExport extends PageExportPolicy {
 
     static Map<String, Object> copyMap(Map<?, ?> source) {
         Map<String, Object> result = new LinkedHashMap<String, Object>()
-        for (Map.Entry<?, ?> entry : source.entrySet()) {
+        for (Iterator<Map.Entry<?, ?>> entryIterator = source.entrySet().iterator(); entryIterator.hasNext(); ) {
+            Map.Entry<?, ?> entry = entryIterator.next()
             Object rawKey = entry.getKey()
             if (rawKey != null) {
                 result.put(rawKey.toString(), entry.getValue())
@@ -189,7 +190,8 @@ class PageExport extends PageExportPolicy {
         if (!(raw instanceof List)) {
             return result
         }
-        for (Object element : (List<?>) raw) {
+        for (Iterator<?> elementIterator = ((List<?>) raw).iterator(); elementIterator.hasNext(); ) {
+            Object element = elementIterator.next()
             if (element instanceof Map) {
                 result.add(copyMap((Map<?, ?>) element))
             }
@@ -213,7 +215,8 @@ class PageExport extends PageExportPolicy {
         }
         int measured = 0
         boolean complete = true
-        for (MacroFootprint macro : app.macros) {
+        for (Iterator<MacroFootprint> macroIterator = app.macros.iterator(); macroIterator.hasNext(); ) {
+            MacroFootprint macro = macroIterator.next()
             if (macro.isMeasured()) {
                 measured++
             }
@@ -348,7 +351,8 @@ class PageExport extends PageExportPolicy {
         out.append(head("Archived Content")).append(head("Status")).append(head(COL_NOTES)).append(head(COL_DECISION))
         out.append("</tr>")
 
-        for (Map<String, Object> app : apps) {
+        for (Iterator<Map<String, Object>> appIterator = apps.iterator(); appIterator.hasNext(); ) {
+            Map<String, Object> app = appIterator.next()
             String pluginKey = str(app, "pluginKey", "")
             if (pluginKey.isEmpty()) {
                 continue
@@ -416,7 +420,8 @@ class PageExport extends PageExportPolicy {
             "The app is no longer installed, or the current report options filter it out. The notes are kept here and are read back on the next run."))
         out.append("</p>")
         out.append("<table><tbody><tr>").append(head(COL_KEY)).append(head(COL_DECISION)).append("</tr>")
-        for (String key : outcome.orphanKeys) {
+        for (Iterator<String> keyIterator = outcome.orphanKeys.iterator(); keyIterator.hasNext(); ) {
+            String key = keyIterator.next()
             out.append("<tr>").append(cell(Cfp.html(key)))
             out.append(decisionCell(read.decisions.get(key)))
             out.append("</tr>")
@@ -453,13 +458,15 @@ class PageExport extends PageExportPolicy {
         List<Map<String, Object>> apps = rowsOf(payload, "apps")
 
         Set<String> knownKeys = new LinkedHashSet<String>()
-        for (Map<String, Object> app : apps) {
+        for (Iterator<Map<String, Object>> appIterator = apps.iterator(); appIterator.hasNext(); ) {
+            Map<String, Object> app = appIterator.next()
             String pluginKey = str(app, "pluginKey", "")
             if (!pluginKey.isEmpty()) {
                 knownKeys.add(pluginKey)
             }
         }
-        for (String key : read.decisions.keySet()) {
+        for (Iterator<String> keyIterator = read.decisions.keySet().iterator(); keyIterator.hasNext(); ) {
+            String key = keyIterator.next()
             if (!knownKeys.contains(key)) {
                 outcome.orphanKeys.add(key)
             }
@@ -731,7 +738,9 @@ class SelfCheck {
         String reason = "The read path could not be examined at all: " +
             (detail == null || detail.trim().isEmpty() ? "no reason was reported" : detail.trim()) + "."
         List<Map<String, Object>> steps = new ArrayList<Map<String, Object>>()
-        for (String name : [STEP_FACTORY, STEP_CALLBACK, STEP_EXECUTOR, STEP_CATALOGUE]) {
+        for (Iterator<String> nameIterator = [STEP_FACTORY, STEP_CALLBACK, STEP_EXECUTOR, STEP_CATALOGUE].iterator();
+             nameIterator.hasNext(); ) {
+            String name = nameIterator.next()
             steps.add(step(name, false, reason))
         }
         return steps
@@ -742,7 +751,8 @@ class SelfCheck {
         if (steps == null) {
             return broken
         }
-        for (Map<String, Object> step : steps) {
+        for (Iterator<Map<String, Object>> stepIterator = steps.iterator(); stepIterator.hasNext(); ) {
+            Map<String, Object> step = stepIterator.next()
             if (step != null && NO == step.get("state")) {
                 broken.add(step)
             }
@@ -786,7 +796,9 @@ class SelfCheck {
         out.append("</div>")
         out.append("<div class=\"table-wrap\"><table><thead><tr><th>Building block</th>")
         out.append("<th>Resolves</th><th>Detail</th></tr></thead><tbody>")
-        for (Map<String, Object> step : (steps == null ? new ArrayList<Map<String, Object>>() : steps)) {
+        for (Iterator<Map<String, Object>> stepIterator = (steps == null ? new ArrayList<Map<String, Object>>() : steps).iterator();
+             stepIterator.hasNext(); ) {
+            Map<String, Object> step = stepIterator.next()
             Object detail = step == null ? null : step.get("detail")
             out.append("<tr><td>").append(Cfp.html(step == null ? null : step.get("step")))
             out.append("</td><td>").append(Cfp.html(step == null ? null : step.get("state")))

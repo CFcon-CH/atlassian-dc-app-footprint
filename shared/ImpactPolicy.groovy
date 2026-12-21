@@ -36,7 +36,9 @@ class ImpactPolicy {
 
         int selectedRank = 0
         boolean unavailablePositive = false
-        for (ImpactDimension dimension : safe) {
+        Iterator<ImpactDimension> measured = safe.iterator()
+        while (measured.hasNext()) {
+            ImpactDimension dimension = measured.next()
             if (dimension == null) {
                 continue
             }
@@ -57,7 +59,9 @@ class ImpactPolicy {
         result.partial = result.partial || incomplete || unavailablePositive
         if (selectedRank > 0) {
             result.applyRank(selectedRank)
-            for (ImpactDimension dimension : safe) {
+            Iterator<ImpactDimension> candidates = safe.iterator()
+            while (candidates.hasNext()) {
+                ImpactDimension dimension = candidates.next()
                 if (rankFor(dimension) == selectedRank) {
                     result.reasons.add(dimension.reason())
                 }
