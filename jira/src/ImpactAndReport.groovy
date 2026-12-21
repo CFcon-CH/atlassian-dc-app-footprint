@@ -186,13 +186,13 @@ class AppFootprint {
         diagnosticCount = diagnostics.size()
         for (Iterator<CustomFieldFootprint> fieldIterator = customFields.iterator(); fieldIterator.hasNext(); ) {
             CustomFieldFootprint field = fieldIterator.next()
-            if (field.issuesWithValueState == Fp.MEASURED && field.issuesWithValue != null) {
+            if ((field.issuesWithValueState == Fp.MEASURED) & Objects.nonNull(field.issuesWithValue)) {
                 issueFieldAssociations += field.issuesWithValue.longValue()
             } else {
                 issueFieldAssociationsPartial = true
             }
-            if (field.issueSplitState == Fp.MEASURED &&
-                field.activeIssuesWithValue != null && field.archivedIssuesWithValue != null) {
+            if ((field.issueSplitState == Fp.MEASURED) &
+                Objects.nonNull(field.activeIssuesWithValue) & Objects.nonNull(field.archivedIssuesWithValue)) {
                 activeIssueFieldAssociations += field.activeIssuesWithValue.longValue()
                 archivedIssueFieldAssociations += field.archivedIssuesWithValue.longValue()
             } else if (field.issuesWithValueState != Fp.DISABLED) {
@@ -389,7 +389,7 @@ class AppFootprint {
         activeImpactedIssues = null
         archivedImpactedIssues = null
 
-        if (!anyMeasured && !activeImpactPartial && !archivedImpactPartial) {
+        if (!(anyMeasured | activeImpactPartial | archivedImpactPartial)) {
             impactState = Fp.NOT_EVALUATED
         } else {
             impactState = Fp.MEASURED
@@ -432,10 +432,9 @@ class AppFootprint {
     }
 
     boolean hasArchivedEvidence() {
-        return archivedIssueFieldAssociations > 0L ||
-            !archivedImpactedProjectKeys.isEmpty() ||
-            (archivedImpactedIssues != null && archivedImpactedIssues.longValue() > 0L) ||
-            archivedProjectWorkflowCount > 0
+        long archivedIssues = Objects.requireNonNullElse(archivedImpactedIssues, Long.valueOf(0L)).longValue()
+        return (archivedIssueFieldAssociations > 0L) | !archivedImpactedProjectKeys.isEmpty() |
+            (archivedIssues > 0L) | (archivedProjectWorkflowCount > 0)
     }
 
     Map<String, Object> asMap(boolean includeModules) {
@@ -612,7 +611,7 @@ class ImpactAnalyzer {
                 "impactedProjects", "Project reach",
                 app.activeImpactedProjectKeys.size(), totalActiveProjects,
                 app.activeImpactPartial))
-            incomplete = incomplete || app.activeImpactPartial
+            incomplete |= app.activeImpactPartial
 
             if (issueCounts) {
                 long impactedIssueCount = app.activeImpactedIssues == null ?
@@ -625,7 +624,7 @@ class ImpactAnalyzer {
                 "activeWorkflows", "Active Project workflow reach",
                 app.activeProjectWorkflowCount, totalActiveProjectWorkflows,
                 app.workflowReachPartitionPartial))
-            incomplete = incomplete || app.workflowReachPartitionPartial
+            incomplete |= app.workflowReachPartitionPartial
         } else if (!app.workflowReferences.isEmpty()) {
             incomplete = true
         }
@@ -637,7 +636,7 @@ class ImpactAnalyzer {
         ImpactAssessment current = ImpactPolicy.assess(dimensions, incomplete)
         boolean archivedIncomplete = !archivedEvidenceRequested ||
             (issueCounts && app.issueAssociationSplitPartial) ||
-            (includeReach && (app.archivedImpactPartial || app.workflowReachPartitionPartial)) ||
+            (includeReach && (app.archivedImpactPartial | app.workflowReachPartitionPartial)) ||
             (!includeReach && !app.workflowReferences.isEmpty())
 
         if (current.rank >= 4 || current.level == "REVIEW_REQUIRED") {

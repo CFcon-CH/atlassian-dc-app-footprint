@@ -9,8 +9,8 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / 'tools/standalone-bootstrap.py'
 FROZEN = {
-    'jiraDCappFootprint.groovy': 'd1238e9c26c7ed79b0214b791f357049b97c384431309228f6522afcef758610',
-    'confluenceDCappFootprint.groovy': 'ce7ec3d1e77d6e7716ffcd5bb391cb7f24928c41ed53d92bc65604f38f51bd1a',
+    'jiraDCappFootprint.groovy': 'd133014133144df0462371ff090e50e16cae63b21be7472524c339a7ca304803',
+    'confluenceDCappFootprint.groovy': 'fbd1c360c8726877981ec165e05a895fd7b8d93ab1a668d51300c3ff4bdc671f',
     'scriptRunnerRegistryProbe.groovy': '6789282ceed72bcf5d9a965860c0e0d49e08d25a9e58159a2cad3d8f2030f0f3',
 }
 

@@ -351,10 +351,10 @@ abstract class PageExportPolicy {
             }
 
             read.outcome = DecisionRead.PARSED
-            return read
         } catch (Throwable error) {
-            return read.fail("The decision read failed (" + errorDetail(error) + "); nothing is written.")
+            read.fail("The decision read failed (" + errorDetail(error) + "); nothing is written.")
         }
+        return read
     }
 
     static Map<String, Object> sub(Map<String, Object> source, String key) {

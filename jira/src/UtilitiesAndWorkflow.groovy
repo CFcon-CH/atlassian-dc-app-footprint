@@ -941,7 +941,8 @@ class Fp {
         AppFootprint hidden = new AppFootprint(pluginKey: pluginKey, displayName: pluginKey, hiddenByFilter: true)
         try {
             hidden.displayName = plugin.getName() ?: pluginKey
-            for (Object descriptor : plugin.getModuleDescriptors()) {
+            for (Iterator<?> descriptorIterator = plugin.getModuleDescriptors().iterator(); descriptorIterator.hasNext(); ) {
+                Object descriptor = descriptorIterator.next()
                 String moduleKey = descriptor.getKey()
                 String completeKey = descriptor.getCompleteKey()
                 String moduleClass = readModuleClass(descriptor, completeKey, hidden.diagnostics)
@@ -1036,8 +1037,9 @@ class Fp {
             } else {
                 disabledGaps.add(read.pluginKey)
             }
-            if (read.moduleKey != null && !read.moduleKey.isEmpty()) {
-                keysByPlugin.computeIfAbsent(read.pluginKey) { new TreeSet<String>() }.add(read.moduleKey)
+            String moduleKey = Objects.toString(read.moduleKey, "")
+            if (!moduleKey.isEmpty()) {
+                keysByPlugin.computeIfAbsent(read.pluginKey) { new TreeSet<String>() }.add(moduleKey)
             }
         }
         disabledGaps.removeAll(contenders)
