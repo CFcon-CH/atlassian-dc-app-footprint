@@ -751,6 +751,14 @@ check("exactly one observation is counted for the mismatch", filteredMismatch.ob
 ok("the cross-check lists the known enabled macro descriptor once and no other labels",
     filteredMismatch.diagnostics.get(0).contains("Classified by descriptor class: MacroModuleDescriptor -"))
 
+// Exercise report aggregation for a descriptor without a label, not the platform inventory.
+AppFootprint unlabeledMismatch = new AppFootprint()
+unlabeledMismatch.modules.add(new ExtensionModuleInfo(category: "Macros", enabled: Boolean.TRUE))
+unlabeledMismatch.finish()
+check("a missing label does not discard the classified module", unlabeledMismatch.categoryCount("Macros"), 1)
+ok("a missing label does not appear in the observation",
+    unlabeledMismatch.observations.get(0).contains("Classified by descriptor class: " + Cfp.NA + " -"))
+
 /* Both sides agree and both are enabled-only: a disabled macro module plus a
  * disabled macro must not make the counts drift apart. */
 AppFootprint b8Agree = new AppFootprint()
