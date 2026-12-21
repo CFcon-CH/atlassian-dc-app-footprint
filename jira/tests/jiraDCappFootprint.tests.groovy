@@ -4060,8 +4060,63 @@ ok("no fixture step failed: " + op1602SetupFailures, op1602SetupFailures.isEmpty
 op1602Section.call()
 
 check("Jira payload copy accepts a null map", PageExport.copyMap(null), [:])
+check("Jira payload copy preserves non-null names and values", PageExport.copyMap([one: 1, two: 2]), [one: 1, two: 2])
 check("export number fallback also handles values just outside the long range",
     PageExport.lng([duration: '9223372036854775808'], 'duration'), 0L)
+check("absent search text stays empty rather than becoming a query literal", PageExport.cqlTerm(null), '')
+List<Map<String, Object>> categoryRowsWithMissingNames = new ArrayList<Map<String, Object>>()
+categoryRowsWithMissingNames.add([counts: [(null): 2, ' ': 3, 'UI': 1]])
+categoryRowsWithMissingNames.add([counts: [UI: 4]])
+check("an absent or blank category name does not become a dimension in the page",
+    PageExport.foldCounts(categoryRowsWithMissingNames, 'counts'), [UI: 5])
+
+Closure exerciseExportProjection = {
+    List<Map<String, Object>> pageHits = new ArrayList<Map<String, Object>>()
+    pageHits.add([id: '42', title: 'Report'])
+    Map<String, Object> hitPayload = PageExport.pageSearchPayload('OPS', [pages: pageHits, truncated: true])
+    check('page search preserves the ordered browser response', new ArrayList(hitPayload.entrySet()),
+        new ArrayList([ok: true, action: 'pages', spaceKey: 'OPS', pages: pageHits, truncated: true].entrySet()))
+    check('explicit English export numbers are case insensitive', PageExport.exportNumberLocale([numbers: ' EN ']), Locale.ENGLISH)
+    check('unknown export number locale keeps the German default', PageExport.exportNumberLocale([numbers: 'fr']), Locale.GERMANY)
+
+    Map<String, Object> selected = [apps: [[pluginKey: 'vendor.app']]]
+    check('missing report title is refused first', PageExport.exportProblem('', '31', 'Parent', [:]),
+        'No page title was given.')
+    check('conflicting parent instructions are refused before payload validation',
+        PageExport.exportProblem('Report', '31', 'Parent', [:]), PageExport.PARENT_BOTH)
+    check('oversized title is refused before missing apps', PageExport.exportProblem('X' * 256, '', '', [:]),
+        'The page title exceeds 255 characters.')
+    check('payload without apps is refused', PageExport.exportProblem('Report', '', '', [:]),
+        'The export payload carries no apps. Nothing is written.')
+    check('valid request passes common validation', PageExport.exportProblem('Report', '', 'Parent', selected), '')
+
+    DecisionRead failedRead = new DecisionRead().fail('existing page is unreadable')
+    long started = System.currentTimeMillis()
+    Map<String, Object> refusal = PageExport.readRefusal(failedRead, 'OPS', 'Report', started)
+    Object time = refusal.remove('executionMs')
+    check('decision refusal preserves field order and the no-write result', new ArrayList(refusal.entrySet()),
+        new ArrayList([ok: false, written: false, stage: 'read', error: failedRead.reason,
+            decisionRead: failedRead.outcome, decisionReadDetail: failedRead.asMap(), spaceKey: 'OPS', title: 'Report'].entrySet()))
+    ok('decision refusal includes a duration', time instanceof Long)
+
+    DecisionRead parsedRead = new DecisionRead(outcome: DecisionRead.PARSED)
+    ExportOutcome written = new ExportOutcome(decisionsRead: 2, decisionsCarried: 1)
+    written.orphanKeys.add('vendor.old')
+    Map<String, Object> writtenResponse = [ok: true]
+    PageExport.appendDecisionResult(writtenResponse, 'move', [applied: 'false', reason: 'not at requested parent'],
+        parsedRead, written, started)
+    time = writtenResponse.remove('executionMs')
+    check('write response preserves provenance, orphan order and result types', new ArrayList(writtenResponse.entrySet()),
+        new ArrayList([ok: true, parentMove: 'move', parentApplied: 'false', parentAppliedReason: 'not at requested parent',
+            decisionRead: 'parsed', decisionReadDetail: parsedRead.asMap(), decisionsRead: 2, decisionsCarried: 1,
+            orphanedDecisions: 1, orphanedKeys: ['vendor.old'], warnings: []].entrySet()))
+    ok('decision success includes a duration', time instanceof Long)
+    check('app identity is ordered and keeps unknown system provenance',
+        new ArrayList(PageExport.appIdentity('vendor.app', 'Display', 'Vendor', '2', false, null).entrySet()),
+        new ArrayList([pluginKey: 'vendor.app', displayName: 'Display', vendor: 'Vendor', version: '2', enabled: false,
+            systemProvided: null].entrySet()))
+}
+exerciseExportProjection.call()
 
 /* ---- result --------------------------------------------------------------- */
 

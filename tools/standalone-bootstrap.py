@@ -11,12 +11,13 @@ JIRA = 'jiraDCappFootprint.groovy'
 CONFLUENCE = 'confluenceDCappFootprint.groovy'
 PROBE = 'scriptRunnerRegistryProbe.groovy'
 
-# Intentional byte changes: extract the typed PageExport policy and the
-# shared SAL callback, and use explicit typed iterators for offline helper loops.
+# Intentional byte changes: share the export parser, response policy and
+# diagnostics, and use explicit iterators in the shared traversal. The registry
+# probe still uses the same SAL callback and has not changed.
 # Keep this independent of the working copy and the assembly plan below.
 FROZEN = {
-    JIRA: 'b5172df2f20f4c756964044e3d3381f9ba45560d285a38bc2562716d6763d1ec',
-    CONFLUENCE: 'c164d91af44e270ffe1d888c99301f2d32a5bafa5acefab9a2efdd5e78c14998',
+    JIRA: '8bcd768416ffd5502c4e9db800dbf6be74b6c4be1181f65eacca84c4cc800b46',
+    CONFLUENCE: '32401a8152cbd10647369ab0ed7b300e95473841ce8577e923ed3cd6db68b6a0',
     PROBE: '6789282ceed72bcf5d9a965860c0e0d49e08d25a9e58159a2cad3d8f2030f0f3',
 }
 

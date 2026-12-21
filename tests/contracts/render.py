@@ -44,8 +44,12 @@ for name, source in [('jira', jira), ('confluence', conf)]:
         policy = block('PageExportPolicy', source)
     else:
         policy = adapter
-    selected = ''.join(method(n, adapter if n in ('innermostAncestor', 'sub') else policy) for n in (
-        'innermostAncestor', 'str', 'lng', 'sub', 'errorDetail', 'moveDecision'))
+    selected = method('innermostAncestor', adapter) + ''.join(method(n, policy) for n in (
+        'str', 'lng', 'errorDetail', 'moveDecision'))
+    if 'protected static Map<String, Object> copyEntries(' in policy:
+        selected += method('sub', policy) + method('copyEntries', policy)
+    else:
+        selected += method('sub', adapter)
     if name == 'jira':
         selected += method('copyMap', adapter)
     selected += ''.join(exactly(rf'^    static final String {n} = .*?\n', policy) for n in (

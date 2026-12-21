@@ -161,11 +161,13 @@ abstract class PageExportPolicy {
         if (raw == null) {
             return 0L
         }
+        long parsed
         try {
-            return Long.parseLong(raw.toString().trim())
+            parsed = Long.parseLong(raw.toString().trim())
         } catch (NumberFormatException ignored) {
-            return 0L
+            parsed = 0L
         }
+        return parsed
     }
 
     static boolean flag(Map<String, Object> source, String key) {
@@ -283,5 +285,205 @@ abstract class PageExportPolicy {
             detail = detail + ": " + message.trim()
         }
         return detail
+    }
+
+    /* Reads every decision table on the page, not just the first one: the
+     * orphaned-decision table is a second table and its notes have to survive
+     * as well. Anything unexpected is FAILED, never an empty success. */
+    static DecisionRead parseDecisions(String storage) {
+        DecisionRead read = new DecisionRead()
+
+        try {
+            if (storage == null || storage.trim().isEmpty()) {
+                return read.fail("The existing page has an empty body. It was not produced by this export, so it is not overwritten.")
+            }
+            if (!storage.contains(MARKER)) {
+                return read.fail("The existing page does not carry the export marker \"" + MARKER + "\". It was not produced by this export, so it is not overwritten.")
+            }
+
+            int tablesMatched = 0
+            java.util.regex.Matcher bodyMatcher = TBODY.matcher(storage)
+
+            while (bodyMatcher.find()) {
+                List<String> rows = new ArrayList<String>()
+                java.util.regex.Matcher rowMatcher = ROW.matcher(bodyMatcher.group(1))
+                while (rowMatcher.find()) {
+                    rows.add(rowMatcher.group(1))
+                }
+                if (rows.isEmpty()) {
+                    continue
+                }
+
+                List<String> header = cellsOf(rows.get(0))
+                int keyIndex = headerIndex(header, COL_KEY)
+                int decisionIndex = headerIndex(header, COL_DECISION)
+                if (keyIndex < 0 || decisionIndex < 0) {
+                    continue
+                }
+                tablesMatched++
+
+                int required = Math.max(keyIndex, decisionIndex) + 1
+                for (int i = 1; i < rows.size(); i++) {
+                    List<String> cells = cellsOf(rows.get(i))
+                    if (cells.isEmpty()) {
+                        continue
+                    }
+                    if (cells.size() < required) {
+                        return read.fail("Row " + String.valueOf(i) + " of a decision table carries " + String.valueOf(cells.size()) +
+                            " cell(s) where " + String.valueOf(required) + " are needed. The table structure was changed; nothing is written.")
+                    }
+
+                    String key = plainText(cells.get(keyIndex))
+                    String decisionHtml = cells.get(decisionIndex).trim()
+                    if (key.isEmpty() || isEmptyCell(decisionHtml) || isDecisionSeed(decisionHtml)) {
+                        continue
+                    }
+                    if (read.decisions.containsKey(key)) {
+                        return read.fail("App key \"" + key + "\" carries more than one decision on the existing page. That is ambiguous; nothing is written.")
+                    }
+                    read.decisions.put(key, decisionHtml)
+                }
+            }
+
+            if (tablesMatched == 0) {
+                return read.fail("No table with the columns \"" + COL_KEY + "\" and \"" + COL_DECISION +
+                    "\" was found on the existing page. The read is inconclusive; nothing is written.")
+            }
+
+            read.outcome = DecisionRead.PARSED
+            return read
+        } catch (Throwable error) {
+            return read.fail("The decision read failed (" + errorDetail(error) + "); nothing is written.")
+        }
+    }
+
+    static Map<String, Object> sub(Map<String, Object> source, String key) {
+        Object raw = source == null ? null : source.get(key)
+        return raw instanceof Map ? copyEntries(((Map<?, ?>) raw).entrySet()) : new LinkedHashMap<String, Object>()
+    }
+
+    static List<Map<String, Object>> rowsOf(Map<String, Object> source, String key) {
+        List<Map<String, Object>> result = new ArrayList<Map<String, Object>>()
+        Object raw = source == null ? null : source.get(key)
+        if (!(raw instanceof List)) {
+            return result
+        }
+        Iterator<?> elements = ((List<?>) raw).iterator()
+        while (elements.hasNext()) {
+            Object element = elements.next()
+            if (element instanceof Map) {
+                result.add(copyEntries(((Map<?, ?>) element).entrySet()))
+            }
+        }
+        return result
+    }
+
+    protected static Map<String, Object> copyEntries(Set<? extends Map.Entry<?, ?>> entries) {
+        Map<String, Object> result = new LinkedHashMap<String, Object>()
+        Iterator<? extends Map.Entry<?, ?>> cursor = entries.iterator()
+        while (cursor.hasNext()) {
+            Map.Entry<?, ?> entry = cursor.next()
+            Object rawKey = entry.getKey()
+            if (rawKey != null) {
+                result.put(rawKey.toString(), entry.getValue())
+            }
+        }
+        return result
+    }
+
+    protected static void collectOrphans(List<Map<String, Object>> apps, DecisionRead read, ExportOutcome outcome) {
+        Set<String> knownKeys = new LinkedHashSet<String>()
+        Iterator<Map<String, Object>> appCursor = apps.iterator()
+        while (appCursor.hasNext()) {
+            Map<String, Object> app = appCursor.next()
+            String pluginKey = str(app, "pluginKey", "")
+            if (!pluginKey.isEmpty()) {
+                knownKeys.add(pluginKey)
+            }
+        }
+        Iterator<String> decisionKeys = read.decisions.keySet().iterator()
+        while (decisionKeys.hasNext()) {
+            String key = decisionKeys.next()
+            if (!knownKeys.contains(key)) {
+                outcome.orphanKeys.add(key)
+            }
+        }
+    }
+
+    static Map<String, Object> pageSearchPayload(String spaceKey, Map<String, Object> found) {
+        Map<String, Object> payload = new LinkedHashMap<String, Object>()
+        payload.put("ok", Boolean.TRUE)
+        payload.put("action", "pages")
+        payload.put("spaceKey", spaceKey)
+        payload.put("pages", found.get("pages"))
+        payload.put("truncated", found.get("truncated"))
+        return payload
+    }
+
+    static Locale exportNumberLocale(Map<String, Object> options) {
+        String numbers = str(options, "numbers", "de").toLowerCase(Locale.ROOT)
+        return numbers == "en" ? Locale.ENGLISH : Locale.GERMANY
+    }
+
+    /* Product-specific space validation remains at the original call sites. */
+    static String exportProblem(String title, String parentId, String parentTitle, Map<String, Object> request) {
+        if (title.isEmpty()) {
+            return "No page title was given."
+        }
+        /* Exactly one parent instruction, never two. A picked page and a typed title
+         * can disagree, and guessing which one the administrator meant is how a
+         * report lands somewhere nobody looks. The request is refused instead. */
+        String parentProblem = parentProblem(parentId, parentTitle, title)
+        if (!parentProblem.isEmpty()) {
+            return parentProblem
+        }
+        if (title.length() > MAX_TITLE_CHARS) {
+            return "The page title exceeds " + String.valueOf(MAX_TITLE_CHARS) + " characters."
+        }
+        if (rowsOf(request, "apps").isEmpty()) {
+            return "The export payload carries no apps. Nothing is written."
+        }
+        return ""
+    }
+
+    static Map<String, Object> readRefusal(DecisionRead read, String spaceKey, String title, long started) {
+        Map<String, Object> refusal = new LinkedHashMap<String, Object>()
+        refusal.put("ok", Boolean.FALSE)
+        refusal.put("written", Boolean.FALSE)
+        refusal.put("stage", "read")
+        refusal.put("error", read.reason)
+        refusal.put("decisionRead", read.outcome)
+        refusal.put("decisionReadDetail", read.asMap())
+        refusal.put("spaceKey", spaceKey)
+        refusal.put("title", title)
+        refusal.put("executionMs", Long.valueOf(System.currentTimeMillis() - started))
+        return refusal
+    }
+
+    static void appendDecisionResult(Map<String, Object> response, String moveDecision, Map<String, Object> parentVerdict,
+                                     DecisionRead read, ExportOutcome outcome, long started) {
+        response.put("parentMove", moveDecision)
+        response.put("parentApplied", parentVerdict.get("applied"))
+        response.put("parentAppliedReason", parentVerdict.get("reason"))
+        response.put("decisionRead", read.outcome)
+        response.put("decisionReadDetail", read.asMap())
+        response.put("decisionsRead", Integer.valueOf(outcome.decisionsRead))
+        response.put("decisionsCarried", Integer.valueOf(outcome.decisionsCarried))
+        response.put("orphanedDecisions", Integer.valueOf(outcome.orphanKeys.size()))
+        response.put("orphanedKeys", outcome.orphanKeys)
+        response.put("warnings", outcome.warnings)
+        response.put("executionMs", Long.valueOf(System.currentTimeMillis() - started))
+    }
+
+    static Map<String, Object> appIdentity(String key, String name, String vendor, String version,
+                                           boolean enabled, Boolean systemProvided) {
+        Map<String, Object> row = new LinkedHashMap<String, Object>()
+        row.put("pluginKey", key)
+        row.put("displayName", name)
+        row.put("vendor", vendor)
+        row.put("version", version)
+        row.put("enabled", Boolean.valueOf(enabled))
+        row.put("systemProvided", systemProvided)
+        return row
     }
 }

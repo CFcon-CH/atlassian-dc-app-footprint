@@ -9,8 +9,8 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / 'tools/standalone-bootstrap.py'
 FROZEN = {
-    'jiraDCappFootprint.groovy': 'b5172df2f20f4c756964044e3d3381f9ba45560d285a38bc2562716d6763d1ec',
-    'confluenceDCappFootprint.groovy': 'c164d91af44e270ffe1d888c99301f2d32a5bafa5acefab9a2efdd5e78c14998',
+    'jiraDCappFootprint.groovy': '8bcd768416ffd5502c4e9db800dbf6be74b6c4be1181f65eacca84c4cc800b46',
+    'confluenceDCappFootprint.groovy': '32401a8152cbd10647369ab0ed7b300e95473841ce8577e923ed3cd6db68b6a0',
     'scriptRunnerRegistryProbe.groovy': '6789282ceed72bcf5d9a965860c0e0d49e08d25a9e58159a2cad3d8f2030f0f3',
 }
 
@@ -29,6 +29,7 @@ def test_exact_release_is_assembled_from_canonical_inputs_only(tmp_path):
         shared.append({path for path in seen if path.startswith('shared/')})
     assert shared[0] == {f'shared/{name}.groovy' for name in (
         'ImpactPolicy', 'ImpactDimension', 'ImpactAssessment', 'DecisionRead', 'ExportOutcome', 'PageExportPolicy',
+        'FootprintDiagnostics',
     )}
     assert shared[1] == shared[0] | shared[2]
     assert shared[2] == {'shared/SalCallback.groovy'}
