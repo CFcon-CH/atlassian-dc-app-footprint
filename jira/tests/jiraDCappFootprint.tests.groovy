@@ -147,6 +147,14 @@ check("html number", Fp.html(42), "42")
 
 /* ---- Decision read-back from Confluence storage ---------------------------- */
 
+class DecisionCellFault extends ExpandoMetaClass {
+    DecisionCellFault(Closure replacement) {
+        super(PageExportPolicy, false, true)
+        registerStaticMethod('cellsOf', replacement)
+        initialize()
+    }
+}
+
 class JiraDecisionReadCases {
     private static final String PAGE = "<p>cfcon-app-footprint-export/1</p>"
     private static final String HEADER = "<tr><th>Notes</th><th><p>dEcIsIoN</p></th><th><span>app&nbsp;key</span></th></tr>"
@@ -185,6 +193,33 @@ class JiraDecisionReadCases {
             '2 of a decision table carries 1 cell(s) where 3 are needed')
         expectFailure(check, ok, 'duplicate between tables', PAGE + table(HEADER + ordinary + orphan) + table(HEADER + ordinary),
             'example.one" carries more than one decision')
+        unexpectedCellFailure(check, ok, ordinary, orphan)
+    }
+
+    private static void unexpectedCellFailure(Closure check, Closure ok, String ordinary, String orphan) {
+        String storage = PAGE + table(HEADER + ordinary + orphan)
+        def registry = GroovySystem.metaClassRegistry
+        MetaClass original = registry.getMetaClass(PageExportPolicy)
+        MetaMethod cells = original.getStaticMetaMethod('cellsOf', [String] as Class[])
+        DecisionCellFault fault = new DecisionCellFault({ String html ->
+            if (html.contains('example.&lt;orphan&gt;')) {
+                throw new AssertionError((Object) 'decision cell unavailable')
+            }
+            cells.invoke(null, [html] as Object[])
+        })
+        registry.setMetaClass(PageExportPolicy, fault)
+        try {
+            DecisionRead refused = PageExport.parseDecisions(storage)
+            check.call('an unexpected error after the first note fails the entire read', refused.outcome, DecisionRead.FAILED)
+            ok.call('a partially decoded read never allows a write', !refused.isWriteAllowed())
+            check.call('the failed read discards every partially decoded note', refused.decisions, [:])
+            check.call('the unexpected error retains the no-write diagnostic', refused.reason,
+                'The decision read failed (AssertionError: decision cell unavailable); nothing is written.')
+        } finally {
+            registry.setMetaClass(PageExportPolicy, original)
+        }
+        check.call('the same storage parses when cell processing succeeds',
+            PageExport.parseDecisions(storage).decisions.keySet().toList(), ['example.one', 'example.<orphan>'])
     }
 
     private static String row(String decision, String key) {
@@ -1007,6 +1042,32 @@ check("field JSON exposes active associations", splitFieldMap.get("activeIssuesW
 check("field JSON exposes archived associations", splitFieldMap.get("archivedIssuesWithValue"), 3L)
 Map<String, Object> splitWorkflowMap = splitWorkflow.asMap()
 check("workflow JSON exposes active reach", splitWorkflowMap.get("activeProjectKeys"), ["SECOND"])
+
+// Aggregator contract only: the live producer marks partitions with unknown keys ERROR.
+// Even if a report row is inconsistently labelled MEASURED, keep the unknown bucket
+// and do not let a later complete workflow or field erase the partial flags.
+WorkflowReference inconsistentWorkflow = new WorkflowReference(reachState: Fp.MEASURED,
+    reachPartitionState: Fp.MEASURED, unknownProjectKeys: ["UNKNOWN_WORKFLOW"])
+CustomFieldFootprint inconsistentField = new CustomFieldFootprint(reachState: Fp.MEASURED,
+    reachPartitionState: Fp.MEASURED, unknownReachProjectKeys: ["UNKNOWN_FIELD"])
+AppFootprint guardedWorkflow = new AppFootprint(workflowReferences: [inconsistentWorkflow, splitWorkflow])
+guardedWorkflow.finish([SECOND: 10L], [ARCHIVED: 20L])
+ok("a later complete workflow does not erase unknown workflow reach",
+    guardedWorkflow.workflowReachPartitionPartial)
+ok("a later complete workflow does not erase lower-bound impact",
+    guardedWorkflow.activeImpactPartial && guardedWorkflow.archivedImpactPartial)
+check("unknown workflow keys stay separate from counted projects",
+    guardedWorkflow.unknownImpactedProjectKeys, ["UNKNOWN_WORKFLOW"])
+AppFootprint guardedField = new AppFootprint(customFields: [inconsistentField, splitField])
+guardedField.finish([ACTIVE: 5L], [ARCHIVED: 20L])
+ok("a later complete field does not erase unknown field reach",
+    guardedField.activeImpactPartial && guardedField.archivedImpactPartial)
+check("unknown field keys stay separate from counted projects",
+    guardedField.unknownImpactedProjectKeys, ["UNKNOWN_FIELD"])
+
+AppFootprint unclassifiedExtension = new AppFootprint(workflowExtensions: [new WorkflowExtension()])
+unclassifiedExtension.finish()
+check("unclassified extension is detected without inventing a pre-function", unclassifiedExtension.preFunctionCount, 0)
 check("workflow JSON exposes archived reach", splitWorkflowMap.get("archivedProjectKeys"), ["ARCHIVED"])
 
 // A partial partition keeps all known project evidence, but unknown projects
@@ -2266,6 +2327,10 @@ def fn = { String className, String moduleKey ->
     return f
 }
 
+FakeFn unnamedArgument = new FakeFn(args: [(null): 'com.example.workflow.UnnamedArgument'])
+check('a usable descriptor argument does not require an argument name',
+    Fp.identityArgs(unnamedArgument), ['com.example.workflow.UnnamedArgument'])
+
 List<FakeAction> scopedActions = (1..5).collect { int id ->
     new FakeAction(identifier: id, label: "Scope ${id}".toString(),
         post: [fn("com.example.workflow.FollowUp", null)])
@@ -2292,6 +2357,25 @@ check("failed Jira inventory keeps a once-only descriptor fallback row",
     fallbackRows.collect { WorkflowExtension row -> row.transitionId }, [5])
 check("failed Jira inventory is visible in diagnostics",
     scopeDiagnostics, ["transition inventory -> IllegalStateException: inventory unavailable"])
+
+List<WorkflowExtension> noActionRows = new ArrayList<WorkflowExtension>()
+Fp.readAction(null, Fp.scopeOf(liveWorkflow, null), noActionRows)
+check("an absent action has the ordinary scope and emits no row", Fp.scopeOf(liveWorkflow, null), "Transition")
+check("an absent action emits no extension row", noActionRows, [])
+
+class UnreadableWorkflowAction extends FakeAction {
+    @Override
+    int getId() { throw new IllegalStateException('transition id unreadable') }
+}
+UnreadableWorkflowAction unknownTransition = new UnreadableWorkflowAction(label: 'First unknown transition',
+    post: [fn('com.example.workflow.FollowUp', null)])
+UnreadableWorkflowAction secondUnknownTransition = new UnreadableWorkflowAction(label: 'Second unknown transition',
+    post: [fn('com.example.workflow.FollowUp', null)])
+List<WorkflowExtension> unknownTransitionRows = Fp.walkWorkflow(null,
+    new FakeWorkflowDescriptor(initial: [unknownTransition, secondUnknownTransition]), new ArrayList<String>())
+check('unreadable IDs keep both workflow rows without inventing an ID or merging the rows',
+    unknownTransitionRows.collect { WorkflowExtension row -> [row.transitionName, row.transitionId] },
+    [['First unknown transition', null], ['Second unknown transition', null]])
 
 /* ---- attribution: full.module.key carries no separator ------------------- */
 
@@ -2620,6 +2704,8 @@ ok("a native function belongs to no app", nativeFunction.ownerPluginKey == null)
 /* an entry with neither handle is left alone rather than guessed at */
 WorkflowExtension blank = new WorkflowExtension(kind: Fp.KIND_POST_FUNCTION)
 Fp.resolveOwner(blank, installedKeys, implOwners, factoryOwners)
+Fp.resolveOwner(null, installedKeys, implOwners, factoryOwners)
+Fp.identifyModule(null, Collections.<String>emptyList())
 ok("an entry with no class and no module key is not attributed",
     blank.ownerPluginKey == null && blank.attribution == null)
 
@@ -3339,6 +3425,19 @@ t("a positive reference wins over an unknown state as well",
 
 /* -- attribution: who may contest a read class ------------------------------- */
 
+// Pass an incomplete read record directly to attribution, not a fabricated Plugin.
+(['', null] as List<String>).each { String absentKey ->
+    String pluginKey = 'com.acme.partial-descriptor'
+    WorkflowModuleRead read = new WorkflowModuleRead(pluginKey: pluginKey, moduleKey: absentKey,
+        className: Op1602ConditionA.name, enabled: Boolean.TRUE)
+    WorkflowExtension position = classOnly(Op1602ConditionA)
+    position.identity.add('com.acme.workflow.ConfiguredCondition')
+    Fp.attributeExtensions([position], [pluginKey], Collections.<String, String>emptyMap(), [read],
+        Collections.<String>emptyList())
+    check('a missing module key leaves the proven class owner without inventing a key',
+        [position.ownerPluginKey, position.moduleKey, position.attribution], [pluginKey, null, Fp.BY_MODULE_CLASS])
+}
+
 List rivalDisabledReads = []
 AppFootprint classOwner = newApp("com.acme.owner")
 AppFootprint disabledRival = newApp("com.acme.disabled-rival")
@@ -3996,6 +4095,7 @@ t("the question does not arise for a condition", { statusOf(conditionEntry) }, "
     List<WorkflowExtension> noExtensions = Fp.walkWorkflow(null,
         new FakeWorkflowDescriptor(steps: [new FakeStep(identifier: 1, label: "Open")]), new ArrayList<String>())
     Fp.markOrdering(noExtensions)
+    Fp.markOrdering(null)
     check.call("walking and ordering a workflow without extensions does not create a synthetic position",
         noExtensions, [])
 }).call()
