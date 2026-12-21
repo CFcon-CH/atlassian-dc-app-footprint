@@ -4128,6 +4128,82 @@ Closure exerciseExportProjection = {
 }
 exerciseExportProjection.call()
 
+// A plugin can unload between descriptor inventory and evidence reads. Keep the
+// two failures independent, and prove that they do not make the plugin disappear.
+def exerciseHiddenPluginReadFailures = {
+    String key = 'vendor.hidden'
+    String brokenClass = key + ':unloaded-class'
+    String brokenState = key + ':unreadable-state'
+    FakeCensusPlugin plugin = new FakeCensusPlugin(key: key, name: 'Hidden', descriptors: [
+        new FakeCensusWebModule(key: 'unloaded-class', completeKey: brokenClass,
+            moduleClassFailure: new NoClassDefFoundError('vendor.HiddenModule')),
+        new FakeCensusModule(key: 'unreadable-state', completeKey: brokenState,
+            moduleClass: Op1602ConditionC, impl: Op1602ConditionC)
+    ])
+    FakeStates states = new FakeStates(states: [(brokenState): new IllegalStateException('plugin stopping')])
+    Map<String, String> faultOwners = new LinkedHashMap<String, String>()
+    List<WorkflowModuleRead> reads = new ArrayList<WorkflowModuleRead>()
+    Set<String> unreadLists = new TreeSet<String>()
+    List<String> notes = new ArrayList<String>()
+    Fp.readHiddenPlugin(plugin, states, faultOwners, reads, unreadLists, notes)
+    check('class failure does not claim ownership or discard the following descriptor',
+        faultOwners, [(Op1602ConditionC.name): key])
+    check('only the workflow module requires enablement', states.reads, [brokenState])
+    check('failed enablement leaves class evidence and an unknown flag',
+        reads.collect { WorkflowModuleRead read -> [read.className, read.enabled] }, [[Op1602ConditionC.name, null]])
+    check('two module faults do not make the descriptor list unreadable', unreadLists, [] as Set)
+    ok('report distinguishes class and enablement failures', notes.size() == 2 &&
+        notes[0].contains('module class ' + brokenClass + ' -> NoClassDefFoundError') &&
+        notes[1].contains('module enabled flag ' + brokenState + ' -> IllegalStateException'))
+}
+exerciseHiddenPluginReadFailures.call()
+
+// A measured partition and the issue counters are different evidence sources.
+// An active count can be incomplete while the measured workflow partition is complete.
+def exerciseIndependentImpactEvidence = {
+    WorkflowReference missingCount = new WorkflowReference(name: 'Deploy', reachState: Fp.MEASURED,
+        reachPartitionState: Fp.MEASURED)
+    missingCount.projectKeys.add('ACTIVE')
+    missingCount.activeProjectKeys.add('ACTIVE')
+    AppFootprint missingCountApp = new AppFootprint()
+    missingCountApp.workflowReferences.add(missingCount)
+    missingCountApp.finish(Collections.<String, Long>emptyMap(), Collections.<String, Long>emptyMap())
+    ok('missing active count does not make the workflow partition incomplete',
+        missingCountApp.activeImpactPartial && !missingCountApp.archivedImpactPartial &&
+            !missingCountApp.workflowReachPartitionPartial)
+    check('missing count remains a partial assessment',
+        ImpactAnalyzer.assessJira(missingCountApp, true, true, true, 10L, 10L, 10L, 10L, false).partial, true)
+
+    WorkflowReference failedReach = new WorkflowReference(name: 'Unreadable', reachState: Fp.ERROR)
+    AppFootprint unreadable = new AppFootprint()
+    unreadable.workflowReferences.add(failedReach)
+    unreadable.finish()
+    ok('a failed workflow lookup independently marks its reach and partition partial',
+        unreadable.activeImpactPartial && unreadable.archivedImpactPartial && unreadable.workflowReachPartitionPartial)
+}
+exerciseIndependentImpactEvidence.call()
+
+def exerciseOptionalWorkflowEvidence = {
+    check('no search needle is never token-safe', Fp.tokenSafe(null), false)
+    check('an unavailable token index has no blob', Fp.blob(null), '')
+    check('missing and unrelated ownership keys cannot yield a module key',
+        [Fp.moduleKeyOf(null, 'app'), Fp.moduleKeyOf('appmodule', null),
+            Fp.moduleKeyOf('othermodule', 'app')], [null, null, null])
+
+    WorkflowExtension named = new WorkflowExtension(moduleKey: 'explicit')
+    named.identity.add('com.example.workflow.Decision')
+    Fp.identifyModule(named, ['derived-com.example.workflow.Decision'])
+    check('explicit ownership evidence beats the descriptor hint', named.moduleKey, 'explicit')
+
+    WorkflowExtension classOnly = new WorkflowExtension(className: 'vendor.Unlisted')
+    Fp.attributeExtensions([classOnly], Collections.<String>emptyList(), null,
+        Collections.<WorkflowModuleRead>emptyList(), ['vendor.unreadable'])
+    check('an absent secondary index does not turn an unreadable catalogue into an owner',
+        [classOnly.ownerPluginKey, classOnly.openReason, classOnly.openCandidates],
+        [null, Fp.OPEN_CLASS_CATALOG_INCOMPLETE, ['vendor.unreadable']])
+}
+exerciseOptionalWorkflowEvidence.call()
+
 /* ---- result --------------------------------------------------------------- */
 
 println "PASSED: " + passed
