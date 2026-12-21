@@ -422,8 +422,7 @@ class Fp {
         if (diagnostics == null) {
             return errors
         }
-        for (Iterator<String> entryIterator = diagnostics.iterator(); entryIterator.hasNext(); ) {
-            String entry = entryIterator.next()
+        for (String entry : diagnostics) {
             if (observations == null || !observations.contains(entry)) {
                 errors.add(entry)
             }

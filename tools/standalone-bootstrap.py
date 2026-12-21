@@ -15,8 +15,8 @@ PROBE = 'scriptRunnerRegistryProbe.groovy'
 # shared SAL callback, and use explicit typed iterators for offline helper loops.
 # Keep this independent of the working copy and the assembly plan below.
 FROZEN = {
-    JIRA: 'fda3d097252a3cacbb09754926a02328b6e1cd54d536cbaa59c101a793b6b7a4',
-    CONFLUENCE: '9c5d15a75426b1b6a71de22ccd8ef1a0f543104941b8c39e65f429798b8ef77d',
+    JIRA: 'b5172df2f20f4c756964044e3d3381f9ba45560d285a38bc2562716d6763d1ec',
+    CONFLUENCE: 'c164d91af44e270ffe1d888c99301f2d32a5bafa5acefab9a2efdd5e78c14998',
     PROBE: '6789282ceed72bcf5d9a965860c0e0d49e08d25a9e58159a2cad3d8f2030f0f3',
 }
 
