@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Make a line-preserving offline Groovy cut or convert its JaCoCo XML for Sonar."""
+"""Prepare line-preserving Groovy sources and map JaCoCo XML for Sonar."""
 
 from argparse import ArgumentParser
 from pathlib import Path
@@ -22,11 +22,16 @@ PRODUCT_FILES = {
                    Path("confluence/tests/confluenceDCappFootprint.tests.groovy")),
 }
 ASSEMBLY = run_path(str(Path(__file__).with_name('standalone-bootstrap.py')))
+PLATFORM_FILES = {product: source for product, (source, _) in PRODUCT_FILES.items()}
+PLATFORM_FILES['probe'] = Path('confluence/tools') / ASSEMBLY['PROBE']
 
 
 def product_source(product, overrides=None):
+    return assembled_source(PLATFORM_FILES[product], overrides=overrides)
+
+
+def assembled_source(source, overrides=None):
     root = Path.cwd()
-    source, _ = PRODUCT_FILES[product]
     paths = ASSEMBLY['load_plan'](root)[source.name]
     payload, origins = ASSEMBLY['compose'](root, paths, overrides=overrides)
     return payload.decode('utf-8').split('\n')[:-1], origins
@@ -65,12 +70,34 @@ def report_rows(root, source):
 
 
 def convert(rows, cut, origins):
-    files = {}
     for line in rows:
         number = int(line.attrib["nr"])
         if not (1 <= number <= len(cut)) or not cut[number - 1].strip():
             continue
-        path, local_line = origins[number - 1]
+        yield origins[number - 1], line
+
+
+def platform_rows(rows, origins):
+    """Map rows from a full platform compilation with shared classes kept separate."""
+    if not rows:
+        raise ValueError('platform report has no executable rows')
+    seen = set()
+    for row in rows:
+        number = int(row.attrib['nr'])
+        if number not in range(1, len(origins) + 1):
+            raise ValueError(f'platform report line {number} is outside the assembled source')
+        if number in seen:
+            raise ValueError(f'duplicate platform report line {number}')
+        seen.add(number)
+        origin = origins[number - 1]
+        if origin[0].startswith('shared/'):
+            raise ValueError(f'{origin[0]}: publish coverage through the shared class report')
+        yield origin, row
+
+
+def emit_report(mapped_rows):
+    files = {}
+    for (path, local_line), line in mapped_rows:
         if path not in files:
             files[path] = ET.Element('file', path=path)
         attrs = {"lineNumber": str(local_line), "covered": str(int(line.attrib["ci"]) > 0).lower()}
@@ -97,7 +124,21 @@ def offline_cut(product, lines, origins):
 def shared_report(report):
     for source in map(Path, shared_paths()):
         cut = source.read_text(encoding='utf-8').splitlines()
-        convert(report_rows(report, source), cut, [(source.as_posix(), n) for n in range(1, len(cut) + 1)])
+        origins = [(source.as_posix(), n) for n in range(1, len(cut) + 1)]
+        emit_report(convert(report_rows(report, source), cut, origins))
+
+
+def platform_command(command, target):
+    source = PLATFORM_FILES[target]
+    lines, origins = assembled_source(source)
+    if command == 'platform-source':
+        for index, (path, _) in enumerate(origins):
+            if path.startswith('shared/'):
+                lines[index] = ''  # Precompiled once; keep the original line coordinates.
+        sys.stdout.write('\n'.join(lines) + '\n')
+    else:
+        rows = report_rows(ET.parse(sys.stdin), source)
+        emit_report(platform_rows(rows, origins))
 
 
 def main():
@@ -107,6 +148,9 @@ def main():
         commands.add_parser(command).add_argument('product', choices=PRODUCT_FILES)
     for command in ('shared', 'report-shared'):
         commands.add_parser(command)
+    platform_commands = ('platform-source', 'report-platform')
+    for command in platform_commands:
+        commands.add_parser(command).add_argument('target', choices=PLATFORM_FILES)
     args = parser.parse_args()
     try:
         if args.command == 'shared':
@@ -114,6 +158,9 @@ def main():
             return
         if args.command == 'report-shared':
             shared_report(ET.parse(sys.stdin))
+            return
+        if args.command in platform_commands:
+            platform_command(args.command, args.target)
             return
         source, harness = PRODUCT_FILES[args.product]
         lines, origins = product_source(args.product)
@@ -124,7 +171,7 @@ def main():
         if args.command == 'cut':
             sys.stdout.write("\n".join(cut) + "\n" + harness.read_text(encoding="utf-8"))
         else:
-            convert(report_rows(ET.parse(sys.stdin), source), cut, origins)
+            emit_report(convert(report_rows(ET.parse(sys.stdin), source), cut, origins))
     except (ValueError, OSError, ET.ParseError) as error:
         parser.error(str(error))
 
