@@ -142,6 +142,72 @@ def test_original_and_shared_inputs_come_from_the_same_plan(tmp_path, monkeypatc
     assert file[0].attrib == {'lineNumber': '1', 'covered': 'true', 'branchesToCover': '2', 'coveredBranches': '1'}
 
 
+@pytest.mark.parametrize('product', ['jira', 'confluence'])
+def test_platform_source_keeps_assembled_coordinates_without_the_offline_cut(tmp_path, monkeypatch,
+                                                                           write_plan, product):
+    name = f'{product}DCappFootprint.groovy'
+    endpoint = f'{product}/{name}'
+    shared = 'shared/Counter.groovy'
+    tail = f'{product}/Platform.groovy'
+    write_checkout(tmp_path, product, 'import vendor.Api\n')
+    monkeypatch.chdir(tmp_path)
+    Path(shared).parent.mkdir()
+    Path(shared).write_bytes(b'class Counter {}\n')
+    Path(tail).write_bytes(b'register { Api.read() }\n')
+    write_plan(**{name: [endpoint, shared, tail]})
+    source = invoke('platform-source', product)
+    assert source.returncode == 0, source.stderr
+    assert source.stdout == 'import vendor.Api\n\nregister { Api.read() }\n'
+    result = platform_report(product, name, '<line nr="3" ci="1" mb="2" cb="2"/>')
+    file = ET.fromstring(result.stdout)
+    assert file.attrib == {'path': tail}
+    assert file[0].attrib == {'lineNumber': '1', 'covered': 'true', 'branchesToCover': '4', 'coveredBranches': '2'}
+    # A row from shared code belongs in the shared class report only.
+    result = platform_report(product, name, '<line nr="2" ci="1"/>')
+    assert result.returncode == 2
+    assert 'shared/' in result.stderr
+    assert not result.stdout
+
+
+def platform_report(target, name, lines):
+    return invoke('report-platform', target, report=(
+        f'<report><package><sourcefile name="{name}">{lines}</sourcefile></package></report>'))
+
+
+def test_platform_probe_report_keeps_misses_at_source_coordinates(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    probe = Path('confluence/tools/scriptRunnerRegistryProbe.groovy')
+    probe.parent.mkdir(parents=True)
+    probe.write_bytes(b'/* header */\nregister {\n  if (read()) return 1\n  return 0\n}\n')
+    source = invoke('platform-source', 'probe')
+    assert source.returncode == 0, source.stderr
+    assert source.stdout == probe.read_text(encoding='utf-8')
+    result = platform_report('probe', probe.name,
+                             '<line nr="3" ci="1" mb="1" cb="1"/><line nr="4" ci="0"/>')
+    assert result.returncode == 0, result.stderr
+    file = ET.fromstring(result.stdout)
+    assert file.attrib == {'path': probe.as_posix()}
+    assert [line.attrib for line in file] == [
+        {'lineNumber': '3', 'covered': 'true', 'branchesToCover': '2', 'coveredBranches': '1'},
+        {'lineNumber': '4', 'covered': 'false'},
+    ]
+
+
+@pytest.mark.parametrize(('lines', 'message'), [
+    ('', 'no executable rows'),
+    ('<line nr="0" ci="1"/>', 'outside'),
+    ('<line nr="4" ci="0"/>', 'outside'),
+    ('<line nr="2" ci="1"/><line nr="2" ci="0"/>', 'duplicate'),
+])
+def test_platform_report_refuses_incomplete_or_ambiguous_input(tmp_path, monkeypatch, lines, message):
+    write_checkout(tmp_path, 'jira', '// header\nregister()\nreturn 1\n')
+    monkeypatch.chdir(tmp_path)
+    result = platform_report('jira', 'jiraDCappFootprint.groovy', lines)
+    assert result.returncode == 2
+    assert message in result.stderr
+    assert not result.stdout
+
+
 def test_offline_runner_keeps_an_unexercised_branch_and_unions_shared_probes(tmp_path, write_plan):
     agent = os.getenv("JACOCO_AGENT_JAR", "")
     cli = os.getenv("JACOCO_CLI_JAR", "")
