@@ -183,11 +183,12 @@ test('a hit names table and column and never the value next to the marker') {
 }
 
 test('without a marker the probe inventories and draws no conclusion') {
-    Database database = new Database('', [registry, registryRow])
+    Database database = new Database('', [registry, registryRow, pluginSetting])
     Map json = read(database, [verbose: 'TRUE'])
     assert json.markerSupplied == false
     assert json.comparisonsMade == 0
     assert !json.containsKey('verdict')
+    assert json.pluginSetting == [rows: 0]
     assert json.candidates == [[table: 'AO_1_REGISTRY', rows: 1, columns: ['ID', 'NAME', 'BODY'], comparableColumns: 2]]
     assert !database.statements.any { String sql -> sql.contains('LIKE') }
     assert read(database, [:]).candidates == []

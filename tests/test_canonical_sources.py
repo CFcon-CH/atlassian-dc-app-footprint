@@ -11,7 +11,7 @@ TOOL = ROOT / 'tools/standalone-bootstrap.py'
 FROZEN = {
     'jiraDCappFootprint.groovy': '5da21d9c4a1343974878fe96df18214a6890676fa5f30c97545ba7c7ac4d7105',
     'confluenceDCappFootprint.groovy': 'fbd1c360c8726877981ec165e05a895fd7b8d93ab1a668d51300c3ff4bdc671f',
-    'scriptRunnerRegistryProbe.groovy': 'a78e2e2c30318be0aa48614fc0cd7adc88f95636d4fe4fac511247a73a027ce5',
+    'scriptRunnerRegistryProbe.groovy': 'a37c38cd8b839c9e2faa3c1e6fbfff4dba8405425eba1cd3c7304fba3ed78c62',
 }
 
 

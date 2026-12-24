@@ -133,11 +133,13 @@ class RegistryProbe {
     ])
 
     static Class resolveResponseClass() {
+        Class type = null
         try {
-            return Class.forName("jakarta.ws.rs.core.Response")
+            type = Class.forName("jakarta.ws.rs.core.Response")
         } catch (ClassNotFoundException ignored) {
-            return Class.forName("javax.ws.rs.core.Response")
+            type = Class.forName("javax.ws.rs.core.Response")
         }
+        return type
     }
 
     static Object duck(Object target, String method, Object[] arguments) {
@@ -162,22 +164,24 @@ class RegistryProbe {
     }
 
     static String param(Object queryParams, String name, String fallback) {
+        String text = ""
         try {
             Object value = duck(queryParams, "getFirst", [name] as Object[])
-            String text = (value == null) ? null : value.toString().trim()
-            return (text == null || text.isEmpty()) ? fallback : text
+            text = (value == null) ? "" : value.toString().trim()
         } catch (Throwable ignored) {
-            return fallback
+            text = ""   /* An unreadable parameter counts as not given. */
         }
+        return text.isEmpty() ? fallback : text
     }
 
     static long longParam(Object queryParams, String name, long fallback, long cap) {
+        long parsed = -1L
         try {
-            long parsed = Long.parseLong(param(queryParams, name, String.valueOf(fallback)))
-            return parsed < 0L ? fallback : (parsed > cap ? cap : parsed)
-        } catch (Throwable ignored) {
-            return fallback
+            parsed = Long.parseLong(param(queryParams, name, String.valueOf(fallback)))
+        } catch (NumberFormatException ignored) {
+            parsed = -1L   /* So does one that is not a number. */
         }
+        return parsed < 0L ? fallback : Math.min(parsed, cap)
     }
 
     /* The callback interface is loaded by name and implemented with a JDK proxy,
@@ -209,20 +213,25 @@ class RegistryProbe {
         return quote + identifier + quote
     }
 
-    static long count(Connection connection, String table) {
-        PreparedStatement statement = connection.prepareStatement(
-            "SELECT COUNT(*) FROM " + quoted(connection, table))
+    /* The only kind of statement this probe runs. Closing it closes its result. */
+    static long selectCount(Connection connection, String from, String pattern) {
+        long counted = 0L
+        PreparedStatement statement = connection.prepareStatement("SELECT COUNT(*) FROM " + from)
         try {
-            ResultSet results = statement.executeQuery()
-            try {
-                results.next()
-                return results.getLong(1)
-            } finally {
-                results.close()
+            if (pattern != null) {
+                statement.setString(1, pattern)
             }
+            ResultSet results = statement.executeQuery()
+            results.next()
+            counted = results.getLong(1)
         } finally {
             statement.close()
         }
+        return counted
+    }
+
+    static long count(Connection connection, String table) {
+        return selectCount(connection, quoted(connection, table), null)
     }
 
     /* Column names with their JDBC type. The values behind them are the thing this
@@ -252,20 +261,8 @@ class RegistryProbe {
      * data and a marker compared against an NVARCHAR2 column is not a literal
      * type mismatch. */
     static boolean holdsMarker(Connection connection, String table, String column, String marker) {
-        PreparedStatement statement = connection.prepareStatement(
-            "SELECT COUNT(*) FROM " + quoted(connection, table) + " WHERE " + quoted(connection, column) + " LIKE ?")
-        try {
-            statement.setString(1, "%" + marker + "%")
-            ResultSet results = statement.executeQuery()
-            try {
-                results.next()
-                return results.getLong(1) > 0L
-            } finally {
-                results.close()
-            }
-        } finally {
-            statement.close()
-        }
+        return selectCount(connection, quoted(connection, table) + " WHERE " + quoted(connection, column) + " LIKE ?",
+                           "%" + marker + "%") > 0L
     }
 
     static Map run(String marker, boolean verbose, long budgetMs, int tableCap) {
@@ -332,7 +329,8 @@ class RegistryProbe {
                 }
 
                 List<String> aoNames = new ArrayList<String>()
-                for (String name : allTables) {
+                for (Iterator<String> tableIterator = allTables.iterator(); tableIterator.hasNext(); ) {
+                    String name = tableIterator.next()
                     if (name != null && name.toUpperCase(Locale.ROOT).startsWith(AO_PREFIX)) {
                         aoNames.add(name)
                     }
@@ -342,7 +340,8 @@ class RegistryProbe {
 
                 List<Map> reported = new ArrayList<Map>()
                 int examined = 0
-                for (String name : aoNames) {
+                for (Iterator<String> nameIterator = aoNames.iterator(); nameIterator.hasNext(); ) {
+                    String name = nameIterator.next()
                     if (examined >= tableCap) {
                         break
                     }
@@ -372,7 +371,8 @@ class RegistryProbe {
                     }
                     List<String> columnNames = new ArrayList<String>()
                     List<String> comparable = new ArrayList<String>()
-                    for (Map column : described) {
+                    for (Iterator<Map> columnIterator = described.iterator(); columnIterator.hasNext(); ) {
+                        Map column = columnIterator.next()
                         columnNames.add((String) column.get("name"))
                         if (TEXT_TYPES.contains(column.get("type"))) {
                             comparable.add((String) column.get("name"))
@@ -396,7 +396,8 @@ class RegistryProbe {
                             List<String> found = new ArrayList<String>()
                             int failed = 0
                             String sample = null
-                            for (String column : comparable) {
+                            for (Iterator<String> columnIterator = comparable.iterator(); columnIterator.hasNext(); ) {
+                                String column = columnIterator.next()
                                 if (System.currentTimeMillis() > deadline) {
                                     exhausted[0] = true
                                     break
@@ -447,7 +448,8 @@ class RegistryProbe {
                     if (searching) {
                         List<String> found = new ArrayList<String>()
                         List<String> failures = new ArrayList<String>()
-                        for (Map column : describe(meta, settingsTable)) {
+                        for (Iterator<Map> columnIterator = describe(meta, settingsTable).iterator(); columnIterator.hasNext(); ) {
+                            Map column = columnIterator.next()
                             String columnName = (String) column.get("name")
                             if (!TEXT_TYPES.contains(column.get("type"))) {
                                 continue
