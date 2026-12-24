@@ -210,7 +210,7 @@ def main():
             sys.stdout.write(''.join(path + '\0' for path in unloaded_paths(args.measured)))
             return
         if args.command == 'report-unloaded':
-            write_files({args.path: dict.fromkeys(executable_lines(sys.stdin), {'covered': 'false'})})
+            write_files({args.path: {line: {'covered': 'false'} for line in executable_lines(sys.stdin)}})
             return
         if args.command in platform_commands:
             platform_command(args.command, args.target)
