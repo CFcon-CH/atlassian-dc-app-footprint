@@ -47,6 +47,10 @@
  *   those to lower case, Active Objects tables are stored in upper case, and so no
  *   count and no comparison could run there. 0.3 quotes every name the way the
  *   driver asks for and takes the PLUGIN_SETTING name from the catalogue as well.
+ *   0.2 also said SEARCHED, NO HIT after a run that a time budget, a table cap, an
+ *   unreadable table or a lost connection had cut short, and it left out every
+ *   column after the 60th without a word. 0.3 searches all columns, and any such gap
+ *   turns the verdict into INCOMPLETE and is named there.
  *
  * WHAT IT REFUSES TO DO
  *   It never prints a cell value. Table names, column names, counts and a
@@ -118,7 +122,6 @@ class RegistryProbe {
     /* High enough that a Confluence schema plus its Active Objects tables fits
      * whole. It is still a cap, so the run reports when it bites. */
     static final int NAME_CAP = 4000
-    static final int COLUMN_CAP = 60
 
     /* The JDBC types a LIKE can be applied to without a cast. Anything else is
      * skipped as not comparable, which is a stated outcome and not a failure. */
@@ -228,7 +231,7 @@ class RegistryProbe {
         List<Map> found = new ArrayList<Map>()
         ResultSet results = meta.getColumns(null, null, table, "%")
         try {
-            while (results.next() && found.size() < COLUMN_CAP) {
+            while (results.next()) {
                 Map column = new LinkedHashMap()
                 column.put("name", results.getString("COLUMN_NAME"))
                 column.put("type", Integer.valueOf(results.getInt("DATA_TYPE")))
@@ -301,7 +304,7 @@ class RegistryProbe {
         out.put("executorAcquired", Boolean.TRUE)
 
         List<String> hits = new ArrayList<String>()
-        int[] tally = [0, 0, 0, 0] as int[]   /* made, failed, searched, skippedEmpty */
+        int[] tally = [0, 0, 0, 0, 0] as int[]   /* made, failed, searched, skippedEmpty, columnsUnread */
         boolean[] exhausted = [false] as boolean[]
         long deadline = budgetMs <= 0L ? Long.MAX_VALUE : System.currentTimeMillis() + budgetMs
 
@@ -364,6 +367,7 @@ class RegistryProbe {
                         described = describe(meta, name)
                     } catch (Throwable error) {
                         entry.put("columnsFailure", why(error))
+                        tally[4]++
                         interesting = true
                     }
                     List<String> columnNames = new ArrayList<String>()
@@ -464,6 +468,11 @@ class RegistryProbe {
                     }
                 } catch (Throwable error) {
                     settings.put("failure", why(error))
+                    /* A schema without this table has nothing to search. One that has it
+                     * and does not let it be read leaves a gap. */
+                    if (allTables.contains(settingsTable)) {
+                        tally[4]++
+                    }
                 }
                 out.put("pluginSetting", settings)
                 return null
@@ -484,13 +493,28 @@ class RegistryProbe {
          * conclusion. It is emitted by the probe rather than left to the reader,
          * because 0.1 proved the reader will not supply it. */
         if (searching && hits.isEmpty()) {
+            List<String> gaps = new ArrayList<String>()
+            if (tally[1] > 0) {
+                gaps.add(tally[1] + " of " + tally[0] + " comparisons failed, see firstFailure and failures")
+            }
+            if (tally[4] > 0) {
+                gaps.add("the columns of " + tally[4] + " tables could not be read")
+            }
+            if (exhausted[0]) {
+                gaps.add("the time budget ran out")
+            }
+            if (out.get("tablesTruncated") || out.get("candidatesTruncated")) {
+                gaps.add("a cap cut the list of tables")
+            }
+            if (out.containsKey("failure")) {
+                gaps.add("the read stopped early, see failure")
+            }
             out.put("verdict", tally[0] == 0
                 ? "NOT SEARCHED. No comparison ran at all, so this says nothing about where the marker is."
-                : (tally[1] > 0
-                    ? "INCOMPLETE. " + tally[1] + " of " + tally[0] + " comparisons failed, so a miss is " +
-                      "not established. Read firstFailure on the affected tables."
-                    : "SEARCHED, NO HIT in " + tally[0] + " comparisons across " + tally[2] + " non-empty " +
-                      "tables. Absence still holds only for the columns a LIKE can be applied to."))
+                : (gaps.isEmpty()
+                    ? "SEARCHED, NO HIT in " + tally[0] + " comparisons across " + tally[2] + " non-empty " +
+                      "tables. Absence still holds only for the columns a LIKE can be applied to."
+                    : "INCOMPLETE. " + String.join("; ", gaps) + ". A miss is not established."))
         } else if (searching) {
             out.put("verdict", "HIT. See markerHits.")
         }
