@@ -2,7 +2,7 @@
  * Confluence Data Center - where does ScriptRunner keep its macro registry?
  * ScriptRunner Custom REST Endpoint. Admin-gated. Strictly read-only.
  *
- * Version 0.2
+ * Version 0.3
  *
  * WHY THIS EXISTS
  *   The app footprint report queries the content index once per macro name it
@@ -41,6 +41,16 @@
  *   0.2 drops the cast, selects comparable columns from the catalogue by JDBC type
  *   instead, and counts and reports every failed comparison. A run now states how
  *   many comparisons it actually made.
+ *
+ * WHAT 0.2 GOT WRONG, found by running it against a database engine
+ *   0.2 wrote catalogue names into its statements without quotes. PostgreSQL folds
+ *   those to lower case, Active Objects tables are stored in upper case, and so no
+ *   count and no comparison could run there. 0.3 quotes every name the way the
+ *   driver asks for and takes the PLUGIN_SETTING name from the catalogue as well.
+ *   0.2 also said SEARCHED, NO HIT after a run that a time budget, a table cap, an
+ *   unreadable table or a lost connection had cut short, and it left out every
+ *   column after the 60th without a word. 0.3 searches all columns, and any such gap
+ *   turns the verdict into INCOMPLETE and is named there.
  *
  * WHAT IT REFUSES TO DO
  *   It never prints a cell value. Table names, column names, counts and a
@@ -95,7 +105,7 @@ import java.sql.Types
 
 class RegistryProbe {
 
-    static final String VERSION = "0.2"
+    static final String VERSION = "0.3"
 
     static final String EXECUTOR_FACTORY = "com.atlassian.sal.api.rdbms.TransactionalExecutorFactory"
     static final String CONNECTION_CALLBACK = "com.atlassian.sal.api.rdbms.ConnectionCallback"
@@ -107,11 +117,11 @@ class RegistryProbe {
      * hard-coded escape works on one database and quietly over-matches on
      * another. */
     static final String AO_PREFIX = "AO_"
+    static final String SETTINGS_TABLE = "PLUGIN_SETTING"
 
     /* High enough that a Confluence schema plus its Active Objects tables fits
      * whole. It is still a cap, so the run reports when it bites. */
     static final int NAME_CAP = 4000
-    static final int COLUMN_CAP = 60
 
     /* The JDBC types a LIKE can be applied to without a cast. Anything else is
      * skipped as not comparable, which is a stated outcome and not a failure. */
@@ -123,11 +133,13 @@ class RegistryProbe {
     ])
 
     static Class resolveResponseClass() {
+        Class type = null
         try {
-            return Class.forName("jakarta.ws.rs.core.Response")
+            type = Class.forName("jakarta.ws.rs.core.Response")
         } catch (ClassNotFoundException ignored) {
-            return Class.forName("javax.ws.rs.core.Response")
+            type = Class.forName("javax.ws.rs.core.Response")
         }
+        return type
     }
 
     static Object duck(Object target, String method, Object[] arguments) {
@@ -152,22 +164,24 @@ class RegistryProbe {
     }
 
     static String param(Object queryParams, String name, String fallback) {
+        String text = ""
         try {
             Object value = duck(queryParams, "getFirst", [name] as Object[])
-            String text = (value == null) ? null : value.toString().trim()
-            return (text == null || text.isEmpty()) ? fallback : text
+            text = (value == null) ? "" : value.toString().trim()
         } catch (Throwable ignored) {
-            return fallback
+            text = ""   /* An unreadable parameter counts as not given. */
         }
+        return text.isEmpty() ? fallback : text
     }
 
     static long longParam(Object queryParams, String name, long fallback, long cap) {
+        long parsed = -1L
         try {
-            long parsed = Long.parseLong(param(queryParams, name, String.valueOf(fallback)))
-            return parsed < 0L ? fallback : (parsed > cap ? cap : parsed)
-        } catch (Throwable ignored) {
-            return fallback
+            parsed = Long.parseLong(param(queryParams, name, String.valueOf(fallback)))
+        } catch (NumberFormatException ignored) {
+            parsed = -1L   /* So does one that is not a number. */
         }
+        return parsed < 0L ? fallback : Math.min(parsed, cap)
     }
 
     /* The callback interface is loaded by name and implemented with a JDK proxy,
@@ -188,21 +202,36 @@ class RegistryProbe {
         return value != null && value ==~ /[A-Za-z0-9_$#]{1,120}/
     }
 
-    static long count(Connection connection, String table) {
-        if (!plainIdentifier(table)) {
-            return -1L
+    /* The catalogue returns a name exactly as it is stored, while an unquoted name in a
+     * statement is folded to the database's own case. Active Objects creates its tables
+     * with quoted upper case names, so on PostgreSQL only the quoted form finds them. */
+    static String quoted(Connection connection, String identifier) {
+        if (!plainIdentifier(identifier)) {
+            throw new IllegalArgumentException("not a plain identifier: " + identifier)
         }
-        PreparedStatement statement = connection.prepareStatement("SELECT COUNT(*) FROM " + table)
+        String quote = connection.getMetaData().getIdentifierQuoteString().trim()
+        return quote + identifier + quote
+    }
+
+    /* The only kind of statement this probe runs. Closing it closes its result. */
+    static long selectCount(Connection connection, String from, String pattern) {
+        long counted = 0L
+        PreparedStatement statement = connection.prepareStatement("SELECT COUNT(*) FROM " + from)
         try {
-            ResultSet results = statement.executeQuery()
-            try {
-                return results.next() ? results.getLong(1) : -1L
-            } finally {
-                results.close()
+            if (pattern != null) {
+                statement.setString(1, pattern)
             }
+            ResultSet results = statement.executeQuery()
+            results.next()
+            counted = results.getLong(1)
         } finally {
             statement.close()
         }
+        return counted
+    }
+
+    static long count(Connection connection, String table) {
+        return selectCount(connection, quoted(connection, table), null)
     }
 
     /* Column names with their JDBC type. The values behind them are the thing this
@@ -211,7 +240,7 @@ class RegistryProbe {
         List<Map> found = new ArrayList<Map>()
         ResultSet results = meta.getColumns(null, null, table, "%")
         try {
-            while (results.next() && found.size() < COLUMN_CAP) {
+            while (results.next()) {
                 Map column = new LinkedHashMap()
                 column.put("name", results.getString("COLUMN_NAME"))
                 column.put("type", Integer.valueOf(results.getInt("DATA_TYPE")))
@@ -232,19 +261,8 @@ class RegistryProbe {
      * data and a marker compared against an NVARCHAR2 column is not a literal
      * type mismatch. */
     static boolean holdsMarker(Connection connection, String table, String column, String marker) {
-        PreparedStatement statement = connection.prepareStatement(
-            "SELECT COUNT(*) FROM " + table + " WHERE " + column + " LIKE ?")
-        try {
-            statement.setString(1, "%" + marker + "%")
-            ResultSet results = statement.executeQuery()
-            try {
-                return results.next() && results.getLong(1) > 0L
-            } finally {
-                results.close()
-            }
-        } finally {
-            statement.close()
-        }
+        return selectCount(connection, quoted(connection, table) + " WHERE " + quoted(connection, column) + " LIKE ?",
+                           "%" + marker + "%") > 0L
     }
 
     static Map run(String marker, boolean verbose, long budgetMs, int tableCap) {
@@ -283,7 +301,7 @@ class RegistryProbe {
         out.put("executorAcquired", Boolean.TRUE)
 
         List<String> hits = new ArrayList<String>()
-        int[] tally = [0, 0, 0, 0] as int[]   /* made, failed, searched, skippedEmpty */
+        int[] tally = [0, 0, 0, 0, 0] as int[]   /* made, failed, searched, skippedEmpty, columnsUnread */
         boolean[] exhausted = [false] as boolean[]
         long deadline = budgetMs <= 0L ? Long.MAX_VALUE : System.currentTimeMillis() + budgetMs
 
@@ -311,7 +329,8 @@ class RegistryProbe {
                 }
 
                 List<String> aoNames = new ArrayList<String>()
-                for (String name : allTables) {
+                for (Iterator<String> tableIterator = allTables.iterator(); tableIterator.hasNext(); ) {
+                    String name = tableIterator.next()
                     if (name != null && name.toUpperCase(Locale.ROOT).startsWith(AO_PREFIX)) {
                         aoNames.add(name)
                     }
@@ -321,7 +340,8 @@ class RegistryProbe {
 
                 List<Map> reported = new ArrayList<Map>()
                 int examined = 0
-                for (String name : aoNames) {
+                for (Iterator<String> nameIterator = aoNames.iterator(); nameIterator.hasNext(); ) {
+                    String name = nameIterator.next()
                     if (examined >= tableCap) {
                         break
                     }
@@ -346,14 +366,15 @@ class RegistryProbe {
                         described = describe(meta, name)
                     } catch (Throwable error) {
                         entry.put("columnsFailure", why(error))
+                        tally[4]++
                         interesting = true
                     }
                     List<String> columnNames = new ArrayList<String>()
                     List<String> comparable = new ArrayList<String>()
-                    for (Map column : described) {
+                    for (Iterator<Map> columnIterator = described.iterator(); columnIterator.hasNext(); ) {
+                        Map column = columnIterator.next()
                         columnNames.add((String) column.get("name"))
-                        if (TEXT_TYPES.contains(column.get("type")) &&
-                            plainIdentifier((String) column.get("name"))) {
+                        if (TEXT_TYPES.contains(column.get("type"))) {
                             comparable.add((String) column.get("name"))
                         }
                     }
@@ -375,7 +396,8 @@ class RegistryProbe {
                             List<String> found = new ArrayList<String>()
                             int failed = 0
                             String sample = null
-                            for (String column : comparable) {
+                            for (Iterator<String> columnIterator = comparable.iterator(); columnIterator.hasNext(); ) {
+                                String column = columnIterator.next()
                                 if (System.currentTimeMillis() > deadline) {
                                     exhausted[0] = true
                                     break
@@ -418,22 +440,25 @@ class RegistryProbe {
                 out.put("candidates", reported)
 
                 /* ---- the other plausible store ------------------------------- */
+                String settingsTable = allTables.find { String name -> SETTINGS_TABLE.equalsIgnoreCase(name) } ?:
+                    SETTINGS_TABLE
                 Map settings = new LinkedHashMap()
                 try {
-                    settings.put("rows", Long.valueOf(count(connection, "PLUGIN_SETTING")))
+                    settings.put("rows", Long.valueOf(count(connection, settingsTable)))
                     if (searching) {
                         List<String> found = new ArrayList<String>()
                         List<String> failures = new ArrayList<String>()
-                        for (Map column : describe(meta, "PLUGIN_SETTING")) {
+                        for (Iterator<Map> columnIterator = describe(meta, settingsTable).iterator(); columnIterator.hasNext(); ) {
+                            Map column = columnIterator.next()
                             String columnName = (String) column.get("name")
-                            if (!TEXT_TYPES.contains(column.get("type")) || !plainIdentifier(columnName)) {
+                            if (!TEXT_TYPES.contains(column.get("type"))) {
                                 continue
                             }
                             try {
                                 tally[0]++
-                                if (holdsMarker(connection, "PLUGIN_SETTING", columnName, marker)) {
+                                if (holdsMarker(connection, settingsTable, columnName, marker)) {
                                     found.add(columnName)
-                                    hits.add("PLUGIN_SETTING." + columnName)
+                                    hits.add(settingsTable + "." + columnName)
                                 }
                             } catch (Throwable error) {
                                 tally[1]++
@@ -445,6 +470,11 @@ class RegistryProbe {
                     }
                 } catch (Throwable error) {
                     settings.put("failure", why(error))
+                    /* A schema without this table has nothing to search. One that has it
+                     * and does not let it be read leaves a gap. */
+                    if (allTables.contains(settingsTable)) {
+                        tally[4]++
+                    }
                 }
                 out.put("pluginSetting", settings)
                 return null
@@ -465,13 +495,28 @@ class RegistryProbe {
          * conclusion. It is emitted by the probe rather than left to the reader,
          * because 0.1 proved the reader will not supply it. */
         if (searching && hits.isEmpty()) {
+            List<String> gaps = new ArrayList<String>()
+            if (tally[1] > 0) {
+                gaps.add(tally[1] + " of " + tally[0] + " comparisons failed, see firstFailure and failures")
+            }
+            if (tally[4] > 0) {
+                gaps.add("the columns of " + tally[4] + " tables could not be read")
+            }
+            if (exhausted[0]) {
+                gaps.add("the time budget ran out")
+            }
+            if (out.get("tablesTruncated") || out.get("candidatesTruncated")) {
+                gaps.add("a cap cut the list of tables")
+            }
+            if (out.containsKey("failure")) {
+                gaps.add("the read stopped early, see failure")
+            }
             out.put("verdict", tally[0] == 0
                 ? "NOT SEARCHED. No comparison ran at all, so this says nothing about where the marker is."
-                : (tally[1] > 0
-                    ? "INCOMPLETE. " + tally[1] + " of " + tally[0] + " comparisons failed, so a miss is " +
-                      "not established. Read firstFailure on the affected tables."
-                    : "SEARCHED, NO HIT in " + tally[0] + " comparisons across " + tally[2] + " non-empty " +
-                      "tables. Absence still holds only for the columns a LIKE can be applied to."))
+                : (gaps.isEmpty()
+                    ? "SEARCHED, NO HIT in " + tally[0] + " comparisons across " + tally[2] + " non-empty " +
+                      "tables. Absence still holds only for the columns a LIKE can be applied to."
+                    : "INCOMPLETE. " + String.join("; ", gaps) + ". A miss is not established."))
         } else if (searching) {
             out.put("verdict", "HIT. See markerHits.")
         }

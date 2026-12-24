@@ -274,6 +274,20 @@ published in this repository.
 
 ### Fixed
 
+- **Registry probe: tables are found where the database folds names to lower case** (`0.3`).
+  `0.2` wrote catalogue names into its statements unquoted. PostgreSQL folds such names to
+  lower case while Active Objects tables are stored in upper case, so every count and every
+  comparison failed there. Names are now quoted the way the driver asks for, and the
+  `PLUGIN_SETTING` name comes from the catalogue. A name that cannot be quoted safely is
+  reported as a failed read; before, the row count read `-1` and the name still reached a
+  statement. Found and verified on H2 in both case modes, not on a PostgreSQL server.
+
+- **Registry probe: a search that was cut short no longer reads as "no hit"** (`0.3`). The
+  verdict was `SEARCHED, NO HIT` even after the time budget ran out, a table cap applied, the
+  columns of a table could not be read, or the connection was lost, and columns after the
+  60th were left out silently. All columns are searched now, and each of those gaps makes the
+  verdict `INCOMPLETE` and is named in it.
+
 - **Jira: a disabled workflow module no longer leaves the report without a trace** (`3.12`, OP-1602). The module's
   implementation class was also its type test, and `getImplementationClass()` returns null for a
   disabled module. Measured on Jira 11.3.12 with one active app's workflow condition disabled,

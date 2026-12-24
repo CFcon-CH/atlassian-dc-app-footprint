@@ -58,17 +58,22 @@ for product in jira confluence; do
     "${coverage[@]}" report "$product" --executable-lines "$dir/executable-lines.txt" \
         < "$dir/jacoco.xml" > "$dir/sonar.xml"
 done
-# Both suites load one immutable compilation of the shared classes. Union the
-# raw probes, not the per-source branch counts from two XML files.
+# The registry probe has no offline cut: it runs whole, on the platform interfaces.
+probe="$work/probe"
+bash tools/run-probe-coverage.sh "$probe" "$work/shared-classes" "$agent"
+java -jar "$cli" report "$probe/platform.exec" --classfiles "$probe/classes" --xml "$probe/jacoco.xml"
+"${coverage[@]}" report-platform probe < "$probe/jacoco.xml" > "$probe/sonar.xml"
+# All suites load one immutable compilation of the shared classes. Union the
+# raw probes, not the per-source branch counts from several XML files.
 if ((${#shared[@]})); then
-    java -jar "$cli" merge "$work/jira/offline.exec" "$work/confluence/offline.exec" \
+    java -jar "$cli" merge "$work/jira/offline.exec" "$work/confluence/offline.exec" "$probe/platform.exec" \
         --destfile "$work/shared.exec"
     java -jar "$cli" report "$work/shared.exec" --classfiles "$work/shared-classes" --xml "$work/shared.xml"
     "${coverage[@]}" report-shared < "$work/shared.xml" > "$work/shared-sonar.xml"
 else
     : > "$work/shared-sonar.xml"
 fi
-"${coverage[@]}" unloaded "$extractor" > "$work/unloaded-sources"
+"${coverage[@]}" unloaded "$extractor" confluence/tools/scriptRunnerRegistryProbe.groovy > "$work/unloaded-sources"
 while IFS= read -r -d '' source; do
     "${executable_lines[@]}" "./$source" | "${coverage[@]}" report-unloaded -- "$source"
 done < "$work/unloaded-sources" > "$work/unloaded-sonar.xml"
@@ -76,7 +81,7 @@ java -jar "$cli" report "$work/extractor.exec" --classfiles "$work/extractor-cla
 "${coverage[@]}" report-compiled "$extractor" < "$work/extractor.xml" > "$work/extractor-sonar.xml"
 {
     printf '<coverage version="1">\n'
-    cat "$work/jira/sonar.xml" "$work/confluence/sonar.xml" "$work/shared-sonar.xml" \
+    cat "$work/jira/sonar.xml" "$work/confluence/sonar.xml" "$work/shared-sonar.xml" "$probe/sonar.xml" \
         "$work/extractor-sonar.xml" "$work/unloaded-sonar.xml"
     printf '</coverage>\n'
 } > "$output"
