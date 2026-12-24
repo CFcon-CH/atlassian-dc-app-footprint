@@ -92,11 +92,18 @@ When a platform compilation is available, `report PRODUCT --platform-report plat
 accepts its JaCoCo XML alongside the offline XML on stdin and the required executable-line
 list. An actual measurement replaces the syntax-tree fallback for that canonical line only.
 If both compilations measure the same line, the offline counters are retained: branch counts
-from different bytecode cannot be combined safely. The offline runner does not build or pass
-a platform report yet.
+from different bytecode cannot be combined safely. The runner does not build or pass a
+platform report for Jira or Confluence yet.
+
+The registry probe is measured whole. `tools/run-probe-coverage.sh` compiles it once and
+calls its registered endpoint (`tests/platform/registry-probe.tests.groovy`) on the SAL,
+JAX-RS, Jersey and H2 jars that Confluence 9.2 and 10.2 declare. It downloads them from
+the Atlassian and Maven Central repositories and checks each against the SHA-256 in
+`tools/platform-jars.txt`. ScriptRunner is not published, so its endpoint base class is
+the one hand-written stand-in; it records the registration and enforces no groups.
 
 For blanked sections and tracked production Groovy files the runner does not load
-(such as the registry probe and the other Groovy tools), the report marks executable
+(such as `tools/typechecked-config.groovy`), the report marks executable
 lines as not covered. It finds statement starts and non-constant field initializers
 in Groovy's syntax tree without resolving platform classes. This is not a bytecode
 line table: a multiline statement can start on a different line from the one JaCoCo
