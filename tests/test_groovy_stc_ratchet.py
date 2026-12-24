@@ -27,6 +27,7 @@ FILES = {
     HARNESS: "def t = 1\ndef u = 2\n",
     "confluence/confluenceDCappFootprint.groovy": CONFLUENCE_ENDPOINT,
     "confluence/tests/confluenceDCappFootprint.tests.groovy": "def t = 1\n",
+    "tools/executable-lines.groovy": "println 1\n",
     "tools/parsecheck.groovy": "String p = 'a'\nprintln p\n",
     "tools/typechecked-config.groovy": "println 1\n",
 }
@@ -77,6 +78,7 @@ def test_units_name_every_unit_and_its_compiled_file_name(checkout):
     assert invoke("units").stdout.splitlines() == [
         "jira\tjiraDCappFootprint.groovy",
         "confluence\tconfluenceDCappFootprint.groovy",
+        "executable-lines\texecutable-lines.groovy",
         "parsecheck\tparsecheck.groovy",
         "typechecked-config\ttypechecked-config.groovy",
         "probe\tProbe.groovy",

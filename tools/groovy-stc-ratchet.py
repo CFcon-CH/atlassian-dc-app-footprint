@@ -49,6 +49,7 @@ PRODUCT_UNITS = {
                    Path("confluence/tests/confluenceDCappFootprint.tests.groovy")),
 }
 TOOL_UNITS = {
+    "executable-lines": (Path("tools/executable-lines.groovy"),),
     "parsecheck": (Path("tools/parsecheck.groovy"),),
     "typechecked-config": (Path("tools/typechecked-config.groovy"),),
 }

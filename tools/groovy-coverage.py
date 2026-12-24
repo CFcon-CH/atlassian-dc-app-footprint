@@ -2,9 +2,11 @@
 """Prepare line-preserving Groovy sources and map JaCoCo XML for Sonar."""
 
 from argparse import ArgumentParser
+from itertools import chain
 from pathlib import Path
 import re
 from runpy import run_path
+import subprocess
 import sys
 from xml.etree import ElementTree as ET
 
@@ -43,6 +45,18 @@ def shared_paths():
                    if path.startswith('shared/')})
 
 
+def unloaded_paths(measured):
+    plan = ASSEMBLY['load_plan'](Path.cwd())
+    compiled = {path for source, _ in PRODUCT_FILES.values() for path in plan[source.name]}
+    compiled.update(measured)
+    tracked = subprocess.check_output(['git', 'ls-files', '-z', '--', '*.groovy']).decode('utf-8')
+    # Match the production scope in sonar-project.properties. The registry probe
+    # has its own assembly plan, but is not a product loaded by this runner.
+    test_roots = ('tests/', 'jira/tests/', 'confluence/tests/')
+    return [path for path in tracked.split('\0')[:-1]
+            if path not in compiled and not path.startswith(test_roots)]
+
+
 def cut_lines(product, lines):
     cut = [""] * len(lines)
     if product == "jira":
@@ -67,6 +81,21 @@ def report_rows(root, source):
     if len(files) != 1:
         raise ValueError(f"expected exactly one report entry for {source.name}")
     return files[0].findall('line')
+
+
+def write_files(files):
+    for path, rows in files.items():
+        if not rows:
+            continue
+        file = ET.Element('file', path=path)
+        for number, attrs in sorted(rows.items()):
+            ET.SubElement(file, 'lineToCover', lineNumber=str(number), **attrs)
+        ET.indent(file, level=1)
+        print('  ' + ET.tostring(file, encoding='unicode'))
+
+
+def executable_lines(stream):
+    return {int(line) for line in stream}
 
 
 def convert(rows, cut, origins):
@@ -95,20 +124,27 @@ def platform_rows(rows, origins):
         yield origin, row
 
 
-def emit_report(mapped_rows):
+def emit_report(mapped_rows, fallback=()):
     files = {}
     for (path, local_line), line in mapped_rows:
-        if path not in files:
-            files[path] = ET.Element('file', path=path)
-        attrs = {"lineNumber": str(local_line), "covered": str(int(line.attrib["ci"]) > 0).lower()}
+        attrs = {"covered": str(int(line.attrib["ci"]) > 0).lower()}
         missed = int(line.get("mb", "0"))
         covered = int(line.get("cb", "0"))
         if missed + covered:
             attrs.update(branchesToCover=str(missed + covered), coveredBranches=str(covered))
-        ET.SubElement(files[path], "lineToCover", attrs)
-    for file in files.values():
-        ET.indent(file, level=1)
-        print('  ' + ET.tostring(file, encoding='unicode'))
+        files.setdefault(path, {})[local_line] = attrs
+    for path, local_line in fallback:
+        files.setdefault(path, {}).setdefault(local_line, {'covered': 'false'})
+    write_files(files)
+
+
+def offline_fallback(executable, cut, origins):
+    for number in sorted(executable):
+        if not 1 <= number <= len(cut):
+            raise ValueError(f'executable line {number} is outside the original source')
+        path, local_line = origins[number - 1]
+        if not cut[number - 1].strip() and not path.startswith('shared/'):
+            yield path, local_line
 
 
 def offline_cut(product, lines, origins):
@@ -121,8 +157,8 @@ def offline_cut(product, lines, origins):
     return cut
 
 
-def shared_report(report):
-    for source in map(Path, shared_paths()):
+def compiled_report(report, paths):
+    for source in map(Path, paths):
         cut = source.read_text(encoding='utf-8').splitlines()
         origins = [(source.as_posix(), n) for n in range(1, len(cut) + 1)]
         emit_report(convert(report_rows(report, source), cut, origins))
@@ -144,8 +180,16 @@ def platform_command(command, target):
 def main():
     parser = ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
-    for command in ('cut', 'report', 'original'):
+    for command in ('cut', 'original'):
         commands.add_parser(command).add_argument('product', choices=PRODUCT_FILES)
+    report = commands.add_parser('report')
+    report.add_argument('product', choices=PRODUCT_FILES)
+    report.add_argument('--executable-lines', type=Path, required=True)
+    report.add_argument('--platform-report', type=Path,
+                        help='JaCoCo XML from a platform compilation of this product')
+    commands.add_parser('report-unloaded').add_argument('path')
+    commands.add_parser('report-compiled').add_argument('path')
+    commands.add_parser('unloaded').add_argument('measured', nargs='*')
     for command in ('shared', 'report-shared'):
         commands.add_parser(command)
     platform_commands = ('platform-source', 'report-platform')
@@ -157,7 +201,16 @@ def main():
             sys.stdout.write(''.join(path + '\n' for path in shared_paths()))
             return
         if args.command == 'report-shared':
-            shared_report(ET.parse(sys.stdin))
+            compiled_report(ET.parse(sys.stdin), shared_paths())
+            return
+        if args.command == 'report-compiled':
+            compiled_report(ET.parse(sys.stdin), [args.path])
+            return
+        if args.command == 'unloaded':
+            sys.stdout.write(''.join(path + '\0' for path in unloaded_paths(args.measured)))
+            return
+        if args.command == 'report-unloaded':
+            write_files({args.path: dict.fromkeys(executable_lines(sys.stdin), {'covered': 'false'})})
             return
         if args.command in platform_commands:
             platform_command(args.command, args.target)
@@ -171,8 +224,17 @@ def main():
         if args.command == 'cut':
             sys.stdout.write("\n".join(cut) + "\n" + harness.read_text(encoding="utf-8"))
         else:
-            emit_report(convert(report_rows(ET.parse(sys.stdin), source), cut, origins))
-    except (ValueError, OSError, ET.ParseError) as error:
+            with args.executable_lines.open(encoding='utf-8') as stream:
+                executable = executable_lines(stream)
+            rows = report_rows(ET.parse(sys.stdin), source)
+            platform = ()
+            if args.platform_report is not None:
+                platform = platform_rows(report_rows(ET.parse(args.platform_report), source), origins)
+            # Keep existing offline counters where the two compilations overlap;
+            # branch counts from separately compiled bytecode cannot be unioned.
+            measured = chain(platform, convert(rows, cut, origins))
+            emit_report(measured, offline_fallback(executable, cut, origins))
+    except (ValueError, OSError, ET.ParseError, subprocess.CalledProcessError) as error:
         parser.error(str(error))
 
 

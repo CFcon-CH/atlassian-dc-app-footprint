@@ -11,6 +11,14 @@ output=$4
 mkdir -p "$work/shared-classes"
 coverage=(python3 tools/groovy-coverage.py)
 compiler=(java -Xmx2g -Dfile.encoding=UTF-8 -cp "$GROOVY_CP" org.codehaus.groovy.tools.FileSystemCompiler --indy)
+extractor=tools/executable-lines.groovy
+mkdir -p "$work/extractor-classes"
+"${compiler[@]}" -d "$work/extractor-classes" "$extractor"
+# Union probes from the extractor's tests and every real extraction.
+rm -f "$work/extractor.exec"
+executable_lines=(java -Xmx2g -Dfile.encoding=UTF-8 "-javaagent:$agent=destfile=$work/extractor.exec,append=true"
+                  -cp "$work/extractor-classes:$GROOVY_CP" executable-lines)
+bash tests/executable-lines/run.sh "$work" "${executable_lines[@]}"
 "${coverage[@]}" shared > "$work/shared-sources.txt"
 mapfile -t shared < "$work/shared-sources.txt"
 if ((${#shared[@]})); then
@@ -24,6 +32,7 @@ for product in jira confluence; do
     cut="$dir/$harness_class.groovy"
     original="$dir/original/$harness_class.groovy"
     "${coverage[@]}" original "$product" > "$original"
+    "${executable_lines[@]}" "$original" > "$dir/executable-lines.txt"
     "${coverage[@]}" cut "$product" > "$cut"
     "${compiler[@]}" --classpath "$classpath" -d "$dir/classes" "$cut"
     while IFS= read -r -d '' class; do
@@ -46,7 +55,8 @@ for product in jira confluence; do
     fi
     java -jar "$cli" report "$dir/offline.exec" --classfiles "$dir/classes" \
         --sourcefiles "$dir" --xml "$dir/jacoco.xml"
-    "${coverage[@]}" report "$product" < "$dir/jacoco.xml" > "$dir/sonar.xml"
+    "${coverage[@]}" report "$product" --executable-lines "$dir/executable-lines.txt" \
+        < "$dir/jacoco.xml" > "$dir/sonar.xml"
 done
 # Both suites load one immutable compilation of the shared classes. Union the
 # raw probes, not the per-source branch counts from two XML files.
@@ -58,8 +68,15 @@ if ((${#shared[@]})); then
 else
     : > "$work/shared-sonar.xml"
 fi
+"${coverage[@]}" unloaded "$extractor" > "$work/unloaded-sources"
+while IFS= read -r -d '' source; do
+    "${executable_lines[@]}" "./$source" | "${coverage[@]}" report-unloaded -- "$source"
+done < "$work/unloaded-sources" > "$work/unloaded-sonar.xml"
+java -jar "$cli" report "$work/extractor.exec" --classfiles "$work/extractor-classes" --xml "$work/extractor.xml"
+"${coverage[@]}" report-compiled "$extractor" < "$work/extractor.xml" > "$work/extractor-sonar.xml"
 {
     printf '<coverage version="1">\n'
-    cat "$work/jira/sonar.xml" "$work/confluence/sonar.xml" "$work/shared-sonar.xml"
+    cat "$work/jira/sonar.xml" "$work/confluence/sonar.xml" "$work/shared-sonar.xml" \
+        "$work/extractor-sonar.xml" "$work/unloaded-sonar.xml"
     printf '</coverage>\n'
 } > "$output"
