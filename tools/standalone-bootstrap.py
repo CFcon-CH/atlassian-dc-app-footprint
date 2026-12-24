@@ -13,13 +13,13 @@ PROBE = 'scriptRunnerRegistryProbe.groovy'
 
 # Intentional byte changes: share the export parser, response policy and
 # diagnostics, and use explicit iterators in the shared traversal. The registry
-# probe still uses the same SAL callback and has not changed.
+# probe is 0.3: quoted names, and no verdict of absence from a partial search.
 # Jira's archived-evidence fallback uses the Java 8 Optional API.
 # Keep this independent of the working copy and the assembly plan below.
 FROZEN = {
     JIRA: '5da21d9c4a1343974878fe96df18214a6890676fa5f30c97545ba7c7ac4d7105',
     CONFLUENCE: 'fbd1c360c8726877981ec165e05a895fd7b8d93ab1a668d51300c3ff4bdc671f',
-    PROBE: '6789282ceed72bcf5d9a965860c0e0d49e08d25a9e58159a2cad3d8f2030f0f3',
+    PROBE: 'db387030eae799a85d91c4f331bef4e03871f0469fd8ca61c6acef8141c89c48',
 }
 
 PLAN = Path('tools/standalone-plan.json')

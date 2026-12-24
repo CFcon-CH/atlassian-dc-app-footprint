@@ -2,7 +2,7 @@
  * Confluence Data Center - where does ScriptRunner keep its macro registry?
  * ScriptRunner Custom REST Endpoint. Admin-gated. Strictly read-only.
  *
- * Version 0.2
+ * Version 0.3
  *
  * WHY THIS EXISTS
  *   The app footprint report queries the content index once per macro name it
@@ -41,6 +41,12 @@
  *   0.2 drops the cast, selects comparable columns from the catalogue by JDBC type
  *   instead, and counts and reports every failed comparison. A run now states how
  *   many comparisons it actually made.
+ *
+ * WHAT 0.2 GOT WRONG, found by running it against a database engine
+ *   0.2 wrote catalogue names into its statements without quotes. PostgreSQL folds
+ *   those to lower case, Active Objects tables are stored in upper case, and so no
+ *   count and no comparison could run there. 0.3 quotes every name the way the
+ *   driver asks for and takes the PLUGIN_SETTING name from the catalogue as well.
  *
  * WHAT IT REFUSES TO DO
  *   It never prints a cell value. Table names, column names, counts and a
@@ -95,7 +101,7 @@ import java.sql.Types
 
 class RegistryProbe {
 
-    static final String VERSION = "0.2"
+    static final String VERSION = "0.3"
 
     static final String EXECUTOR_FACTORY = "com.atlassian.sal.api.rdbms.TransactionalExecutorFactory"
     static final String CONNECTION_CALLBACK = "com.atlassian.sal.api.rdbms.ConnectionCallback"
@@ -107,6 +113,7 @@ class RegistryProbe {
      * hard-coded escape works on one database and quietly over-matches on
      * another. */
     static final String AO_PREFIX = "AO_"
+    static final String SETTINGS_TABLE = "PLUGIN_SETTING"
 
     /* High enough that a Confluence schema plus its Active Objects tables fits
      * whole. It is still a cap, so the run reports when it bites. */
@@ -188,15 +195,25 @@ class RegistryProbe {
         return value != null && value ==~ /[A-Za-z0-9_$#]{1,120}/
     }
 
-    static long count(Connection connection, String table) {
-        if (!plainIdentifier(table)) {
-            return -1L
+    /* The catalogue returns a name exactly as it is stored, while an unquoted name in a
+     * statement is folded to the database's own case. Active Objects creates its tables
+     * with quoted upper case names, so on PostgreSQL only the quoted form finds them. */
+    static String quoted(Connection connection, String identifier) {
+        if (!plainIdentifier(identifier)) {
+            throw new IllegalArgumentException("not a plain identifier: " + identifier)
         }
-        PreparedStatement statement = connection.prepareStatement("SELECT COUNT(*) FROM " + table)
+        String quote = connection.getMetaData().getIdentifierQuoteString().trim()
+        return quote + identifier + quote
+    }
+
+    static long count(Connection connection, String table) {
+        PreparedStatement statement = connection.prepareStatement(
+            "SELECT COUNT(*) FROM " + quoted(connection, table))
         try {
             ResultSet results = statement.executeQuery()
             try {
-                return results.next() ? results.getLong(1) : -1L
+                results.next()
+                return results.getLong(1)
             } finally {
                 results.close()
             }
@@ -233,12 +250,13 @@ class RegistryProbe {
      * type mismatch. */
     static boolean holdsMarker(Connection connection, String table, String column, String marker) {
         PreparedStatement statement = connection.prepareStatement(
-            "SELECT COUNT(*) FROM " + table + " WHERE " + column + " LIKE ?")
+            "SELECT COUNT(*) FROM " + quoted(connection, table) + " WHERE " + quoted(connection, column) + " LIKE ?")
         try {
             statement.setString(1, "%" + marker + "%")
             ResultSet results = statement.executeQuery()
             try {
-                return results.next() && results.getLong(1) > 0L
+                results.next()
+                return results.getLong(1) > 0L
             } finally {
                 results.close()
             }
@@ -352,8 +370,7 @@ class RegistryProbe {
                     List<String> comparable = new ArrayList<String>()
                     for (Map column : described) {
                         columnNames.add((String) column.get("name"))
-                        if (TEXT_TYPES.contains(column.get("type")) &&
-                            plainIdentifier((String) column.get("name"))) {
+                        if (TEXT_TYPES.contains(column.get("type"))) {
                             comparable.add((String) column.get("name"))
                         }
                     }
@@ -418,22 +435,24 @@ class RegistryProbe {
                 out.put("candidates", reported)
 
                 /* ---- the other plausible store ------------------------------- */
+                String settingsTable = allTables.find { String name -> SETTINGS_TABLE.equalsIgnoreCase(name) } ?:
+                    SETTINGS_TABLE
                 Map settings = new LinkedHashMap()
                 try {
-                    settings.put("rows", Long.valueOf(count(connection, "PLUGIN_SETTING")))
+                    settings.put("rows", Long.valueOf(count(connection, settingsTable)))
                     if (searching) {
                         List<String> found = new ArrayList<String>()
                         List<String> failures = new ArrayList<String>()
-                        for (Map column : describe(meta, "PLUGIN_SETTING")) {
+                        for (Map column : describe(meta, settingsTable)) {
                             String columnName = (String) column.get("name")
-                            if (!TEXT_TYPES.contains(column.get("type")) || !plainIdentifier(columnName)) {
+                            if (!TEXT_TYPES.contains(column.get("type"))) {
                                 continue
                             }
                             try {
                                 tally[0]++
-                                if (holdsMarker(connection, "PLUGIN_SETTING", columnName, marker)) {
+                                if (holdsMarker(connection, settingsTable, columnName, marker)) {
                                     found.add(columnName)
-                                    hits.add("PLUGIN_SETTING." + columnName)
+                                    hits.add(settingsTable + "." + columnName)
                                 }
                             } catch (Throwable error) {
                                 tally[1]++
