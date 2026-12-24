@@ -74,19 +74,37 @@ Keep comments and identifiers in English.
 ### Offline Groovy coverage
 
 With the CI Groovy classpath in `GROOVY_CP`, JDK 17, and the JaCoCo 0.8.13 runtime
-agent and CLI, run from the repository root:
+agent and CLI, run from the root of a Git checkout:
 
 ```bash
 bash tools/run-groovy-coverage.sh "$(mktemp -d)" /path/to/agent.jar /path/to/cli.jar groovy-coverage.xml
 ```
 
-The offline cut retains the assembled endpoint basenames and line numbers. It blanks
-platform-dependent sections and appends the test harness after the production source.
-Shared classes are compiled once, loaded by both suites, and reported once after
-unioning their raw JaCoCo probes. The generic Sonar report maps both covered and missed
-lines and branches to the canonical units. It does not measure the
-Atlassian-dependent parts of the endpoints or the registry probe; those still need
-platform tests. No production source is excluded from Sonar analysis.
+JaCoCo measures covered and missed lines and branches in the offline cuts. These
+retain the assembled endpoint basenames and line numbers, blank platform-dependent
+sections, and append a test harness that does not count as production code. Shared
+classes are compiled once and reported after unioning both suites' raw JaCoCo probes.
+The executable-line extractor is also measured by JaCoCo, during its own tests and
+when it processes the real sources. The generic Sonar report maps those measurements
+back to the canonical source files.
+
+When a platform compilation is available, `report PRODUCT --platform-report platform.xml`
+accepts its JaCoCo XML alongside the offline XML on stdin and the required executable-line
+list. An actual measurement replaces the syntax-tree fallback for that canonical line only.
+If both compilations measure the same line, the offline counters are retained: branch counts
+from different bytecode cannot be combined safely. The offline runner does not build or pass
+a platform report yet.
+
+For blanked sections and tracked production Groovy files the runner does not load
+(such as the registry probe and the other Groovy tools), the report marks executable
+lines as not covered. It finds statement starts and non-constant field initializers
+in Groovy's syntax tree without resolving platform classes. This is not a bytecode
+line table: a multiline statement can start on a different line from the one JaCoCo
+measures. In compiled code, only lines reported by JaCoCo count, so AST-only lines
+are not added. For example, JaCoCo reports no lines for `shared/ExportOutcome.groovy`.
+The report does not count conditions in code the offline harness cannot compile.
+Those sections still need platform tests. No production source is excluded from
+Sonar analysis.
 
 The coverage runner compiles with Groovy 3's `--indy`: the default compiler can
 emit two copies of the same decision behind metaclass dispatch checks, so JaCoCo

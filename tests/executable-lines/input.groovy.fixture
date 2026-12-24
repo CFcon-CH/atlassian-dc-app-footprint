@@ -1,0 +1,39 @@
+import example.platform.MissingType
+
+class Probe {
+    Object uninitialized
+    static final int CONSTANT = 42
+    Object initialized = new MissingType()
+
+    void inspect() {
+        try {
+            new MissingType().run(); new MissingType().run()
+        } catch (RuntimeException error) {
+            throw error
+        }
+    }
+}
+
+class Second {
+    private Object callback = {
+        MissingType.fromField()
+    }
+
+    Second() {
+        MissingType.construct()
+    }
+
+    void nested() {
+        MissingType.each {
+            MissingType.each {
+                MissingType.deep()
+            }
+        }
+    }
+
+    static class Inner {
+        void inspect() {
+            MissingType.inner()
+        }
+    }
+}
