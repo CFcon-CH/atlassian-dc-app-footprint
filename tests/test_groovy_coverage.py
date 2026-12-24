@@ -312,7 +312,14 @@ def test_offline_runner_keeps_an_unexercised_branch_and_unions_shared_probes(tmp
     shutil.copy2(TOOL, tools)
     shutil.copy2(TOOL.with_name('standalone-bootstrap.py'), tools)
     shutil.copy2(TOOL.with_name('executable-lines.groovy'), tools)
-    shutil.copytree(TOOL.parent.parent / 'tests/executable-lines', tmp_path / 'tests/executable-lines')
+    checkout = TOOL.parent.parent
+    for name in ('tests/executable-lines', 'tests/platform'):
+        shutil.copytree(checkout / name, tmp_path / name)
+    # The runner also measures the real registry probe, on the pinned vendor jars.
+    probe_units = ['confluence/tools/scriptRunnerRegistryProbe.groovy', 'shared/SalCallback.groovy']
+    for name in ('tools/run-probe-coverage.sh', 'tools/platform-jars.txt', *probe_units):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(checkout / name, tmp_path / name)
     body = dedent("""\
         class Probe {
             static String classify(int count) {
@@ -340,13 +347,11 @@ def test_offline_runner_keeps_an_unexercised_branch_and_unions_shared_probes(tmp
         (local.parent / 'Tail.groovy').write_bytes((body + after + 'new PlatformType()\n').encode())
         expected_uncovered.add((f'{product}/Tail.groovy', str((body + after).count('\n') + 1)))
     shared = tmp_path / 'shared/SharedProbe.groovy'
-    shared.parent.mkdir()
     shared.write_bytes(body.replace('class Probe', 'class SharedProbe').encode())
-    write_plan(**{f'{p}DCappFootprint.groovy': [f'{p}/{p}DCappFootprint.groovy',
-                                               'shared/SharedProbe.groovy', f'{p}/Tail.groovy']
-                  for p in sources})
+    write_plan(**{f'{p}DCappFootprint.groovy': [f'{p}/{p}DCappFootprint.groovy', 'shared/SharedProbe.groovy',
+                                               'shared/SalCallback.groovy', f'{p}/Tail.groovy']
+                  for p in sources}, **{'scriptRunnerRegistryProbe.groovy': probe_units})
     unloaded = tmp_path / 'confluence/tools/Unloaded.groovy'
-    unloaded.parent.mkdir()
     unloaded.write_text(dedent('''\
         import example.platform.MissingType
         class Unloaded {
@@ -361,11 +366,14 @@ def test_offline_runner_keeps_an_unexercised_branch_and_unions_shared_probes(tmp
     subprocess.run(
         ["bash", str(TOOL.with_name("run-groovy-coverage.sh")), str(tmp_path / "work"),
          str(Path(agent).resolve()), str(Path(cli).resolve()), str(report)],
-        cwd=tmp_path, check=True, timeout=90,
+        cwd=tmp_path, check=True, timeout=300,
     )
     entries = ET.parse(report).findall('file')
     files = {node.get('path'): node for node in entries}
     assert len(entries) == len(files)
+    probe_rows = list(files[probe_units[0]])
+    # Conditions prove a platform measurement: the syntax tree fallback has none.
+    assert any(row.get('branchesToCover') for row in probe_rows)
     extractor_rows = list(files['tools/executable-lines.groovy'])
     assert extractor_rows and any(row.get('branchesToCover') for row in extractor_rows)
     assert all(row.get('covered') == 'true' and row.get('branchesToCover') == row.get('coveredBranches')
